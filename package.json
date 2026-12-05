@@ -1,0 +1,32 @@
+{
+  "name": "espumacontrol-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "EspumaControl Pro - frontend Vue 3 para el backend Google Apps Script",
+  "scripts": {
+    "dev": "vite",
+    "prebuild": "node scripts/check-env.mjs",
+    "build": "vite build",
+    "preview": "vite preview",
+    "smoke": "node scripts/smoke-api.mjs",
+    "e2e": "node scripts/e2e-smoke.mjs"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.1.1",
+    "@fontsource/jetbrains-mono": "^5.1.1",
+    "@fontsource/plus-jakarta-sans": "^5.1.1",
+    "lucide-vue-next": "^0.475.0",
+    "pinia": "^2.3.0",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "playwright-core": "^1.65.1",
+    "tailwindcss": "^4.1.7",
+    "vite": "^6.1.0"
+  }
+}

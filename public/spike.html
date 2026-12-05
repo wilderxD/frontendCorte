@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Spike de conexion · EspumaControl Pro</title>
+    <style>
+      :root { color-scheme: light; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #f4f6f9;
+        font-family: Inter, system-ui, sans-serif;
+        color: #0f172a;
+        padding: 1.5rem;
+      }
+      main { width: 100%; max-width: 680px; }
+      h1 { font-size: 1.2rem; margin: 0 0 0.25rem; }
+      p { color: #64748b; font-size: 0.85rem; line-height: 1.5; }
+      .card {
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 1.25rem;
+        margin-top: 1rem;
+      }
+      label { display: block; font-size: 0.65rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; margin-bottom: 0.35rem; }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        height: 2.5rem;
+        border: 1px solid #e2e8f0;
+        border-radius: 4px;
+        padding: 0 0.75rem;
+        font-family: ui-monospace, monospace;
+        font-size: 0.75rem;
+      }
+      button {
+        margin-top: 0.75rem;
+        height: 2.5rem;
+        padding: 0 1rem;
+        border: 0;
+        border-radius: 4px;
+        background: #1e3a8a;
+        color: #fff;
+        font-weight: 600;
+        font-size: 0.8rem;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.5; cursor: wait; }
+      pre {
+        margin: 0.75rem 0 0;
+        background: #0f172a;
+        color: #e2e8f0;
+        border-radius: 6px;
+        padding: 0.75rem;
+        overflow: auto;
+        font-size: 0.72rem;
+        max-height: 320px;
+      }
+      .ok { color: #047857; font-weight: 600; }
+      .bad { color: #b91c1c; font-weight: 600; }
+      .hint { background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; padding: 0.6rem 0.75rem; border-radius: 6px; font-size: 0.75rem; margin-top: 0.75rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Spike de conexion al Web App</h1>
+      <p>
+        Valida que el navegador puede leer la respuesta JSON del deployment de Apps Script antes de usar la SPA.
+        Pega la URL que termina en <code>/exec</code> y ejecuta la prueba.
+      </p>
+
+      <div class="card">
+        <label for="url">URL del Web App</label>
+        <input id="url" placeholder="https://script.google.com/macros/s/.../exec" />
+        <button id="btn">Probar conexion</button>
+        <div id="result"></div>
+        <div class="hint">
+          Si la peticion falla por CORS o red, el deployment no es alcanzable desde este origen.
+          Alternativa: un Cloudflare Worker que reenvie a GAS y agregue <code>Access-Control-Allow-Origin: *</code>.
+        </div>
+      </div>
+    </main>
+
+    <script>
+      const params = new URLSearchParams(location.search);
+      const input = document.getElementById('url');
+      input.value = params.get('url') || localStorage.getItem('ec.apiUrl') || '';
+      const btn = document.getElementById('btn');
+      const result = document.getElementById('result');
+
+      btn.addEventListener('click', async () => {
+        const url = input.value.trim();
+        if (!url) return;
+        localStorage.setItem('ec.apiUrl', url);
+        btn.disabled = true;
+        result.innerHTML = '<p>Probando...</p>';
+        const started = performance.now();
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'ping', payload: {} }),
+            redirect: 'follow',
+            cache: 'no-store'
+          });
+          const text = await res.text();
+          const ms = Math.round(performance.now() - started);
+          let json = null;
+          try { json = JSON.parse(text); } catch (e) { /* html */ }
+          if (json && json.ok) {
+            result.innerHTML = `<p class="ok">OK · ${ms} ms · ping respondido</p><pre>${escapeHtml(JSON.stringify(json, null, 2))}</pre>`;
+          } else {
+            result.innerHTML = `<p class="bad">Respuesta no valida (${res.status}) · ${ms} ms</p><pre>${escapeHtml(text.slice(0, 1200))}</pre>`;
+          }
+        } catch (err) {
+          const ms = Math.round(performance.now() - started);
+          result.innerHTML = `<p class="bad">Fallo de red o CORS · ${ms} ms</p><pre>${escapeHtml(String(err))}</pre>`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, (c) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[c]);
+      }
+    </script>
+  </body>
+</html>
