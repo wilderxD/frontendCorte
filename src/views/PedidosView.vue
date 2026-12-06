@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ArrowRight, FileSpreadsheet, History, RefreshCw, Search, Upload } from 'lucide-vue-next';
+import { ArrowRight, FileSpreadsheet, History, RefreshCw, Search, Upload, Wand2 } from 'lucide-vue-next';
 import AppShell from '../components/layout/AppShell.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import DensidadChip from '../components/ui/DensidadChip.vue';
@@ -15,16 +15,19 @@ import AppSpinner from '../components/ui/AppSpinner.vue';
 import EstadosErpChecklist from '../components/pedidos/EstadosErpChecklist.vue';
 import SincronizarSheetModal from '../components/pedidos/SincronizarSheetModal.vue';
 import HistorialPedidoModal from '../components/pedidos/HistorialPedidoModal.vue';
+import PlanProduccionModal from '../components/ui/PlanProduccionModal.vue';
 import { api } from '../api/actions';
 import { mensajeDeError } from '../api/errors';
 import { useAuthStore } from '../stores/auth';
 import { useCatalogoStore } from '../stores/catalogo';
+import { useUiStore } from '../stores/ui';
 import { fecha, medidaPieza, m3Num, numeroPedido, unidades } from '../utils/format';
 import { useQuery } from '../composables/useQuery';
 import { useFiltrosUrl } from '../composables/useFiltrosUrl';
 
 const auth = useAuthStore();
 const catalogo = useCatalogoStore();
+const ui = useUiStore();
 const router = useRouter();
 
 const ESTADOS_ERP_KEY = 'ec.pedidosEstadosErp';
@@ -51,6 +54,7 @@ function leerEstados() {
 }
 
 const asignar = reactive({ open: false, idLinea: '', densidad: 0 });
+const planModal = reactive({ open: false, idLinea: '' });
 const syncOpen = ref(false);
 const historial = reactive({ open: false, idLinea: '', pedido: null });
 
@@ -184,6 +188,23 @@ function abrirAsignacion(p) {
   asignar.idLinea = p.id_linea;
   asignar.densidad = Number(p.densidad_kg_m3) || 0;
   asignar.open = true;
+}
+
+function abrirPlan(p) {
+  planModal.idLinea = p.id_linea;
+  planModal.open = true;
+}
+
+function alCrearLote(data) {
+  const creadas = data?.creadas?.length || 0;
+  const exceso = Number(data?.exceso_total || 0);
+  ui.success(
+    exceso > 0
+      ? `${creadas} ordenes creadas. Exceso sobre el saldo: ${exceso} unidades.`
+      : `${creadas} ordenes creadas.`
+  );
+  planModal.open = false;
+  cargar();
 }
 
 function abrirHistorial(p) {
@@ -331,6 +352,13 @@ async function alCrear() {
                   </button>
                   <button
                     v-if="auth.can('ordenes.crear') && p.saldo_pendiente > 0"
+                    class="btn btn-primary btn-sm"
+                    @click="abrirPlan(p)"
+                  >
+                    <Wand2 class="h-3.5 w-3.5" /> Planificar
+                  </button>
+                  <button
+                    v-if="auth.can('ordenes.crear') && p.saldo_pendiente > 0"
                     class="btn btn-secondary btn-sm"
                     @click="abrirAsignacion(p)"
                   >
@@ -352,6 +380,13 @@ async function alCrear() {
       titulo="Asignar taco disponible"
       @close="asignar.open = false"
       @created="alCrear"
+    />
+
+    <PlanProduccionModal
+      :open="planModal.open"
+      :id-linea="planModal.idLinea"
+      @close="planModal.open = false"
+      @created="alCrearLote"
     />
 
     <SincronizarSheetModal

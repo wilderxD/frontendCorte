@@ -19,6 +19,8 @@ import AppButton from '../components/ui/AppButton.vue';
 import AppModal from '../components/ui/AppModal.vue';
 import ConfirmDialog from '../components/ui/ConfirmDialog.vue';
 import MermaForm from '../components/ui/MermaForm.vue';
+import CierreBloqueModal from '../components/ui/CierreBloqueModal.vue';
+import CorteLoteModal from '../components/ui/CorteLoteModal.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import AppSpinner from '../components/ui/AppSpinner.vue';
 import { api } from '../api/actions';
@@ -38,10 +40,10 @@ const idBloque = computed(() => String(route.params.id));
 const tab = ref('tacos');
 
 const accionTaco = reactive({ open: false, tipo: '', taco: null, message: '', busy: false });
-const cierre = reactive({ open: false, info: null, busy: false });
+const cierre = reactive({ open: false });
 const reabrir = reactive({ open: false, busy: false });
 const anular = reactive({ open: false, busy: false });
-const crearTaco = reactive({ open: false, cantidad: 1, espesor: '', busy: false, error: '' });
+const crearTaco = reactive({ open: false, busy: false, error: '' });
 const mermaAnular = reactive({ open: false, merma: null, busy: false });
 const precorteAccion = reactive({ open: false, tipo: '', item: null, busy: false });
 
@@ -78,6 +80,7 @@ const cargar = consulta.refrescar;
 
 const b = computed(() => detalle.value?.bloque || null);
 const saldo = computed(() => detalle.value?.balance || {});
+const disponibleTaco = computed(() => Math.max(0, Number(b.value?.largo_restante_m || 0)));
 const tacos = computed(() => detalle.value?.tacos || []);
 const umbralPct = computed(() => Number(resumenGlobal.value?.umbral_pct ?? 3));
 
@@ -109,7 +112,7 @@ useAutoRefresh({
   cada: 45000,
   alCambiar: () => cargar(),
   pausar: () => (
-    accionTaco.open || accionTaco.busy || cierre.open || cierre.busy ||
+    accionTaco.open || accionTaco.busy || cierre.open ||
     reabrir.open || anular.open || crearTaco.open || crearTaco.busy ||
     mermaAnular.open || mermaAnular.busy || precorteAccion.open || precorteAccion.busy
   )
@@ -152,26 +155,23 @@ async function ejecutarAccionTaco(motivo) {
   }
 }
 
-async function crearTacoManual() {
+async function crearTacosLote({ espesor_m, cantidad }) {
   crearTaco.error = '';
-  const espesor = Number(crearTaco.espesor);
-  if (!(espesor > 0)) {
-    crearTaco.error = 'Ingresa el espesor de corte en metros.';
-    return;
-  }
   crearTaco.busy = true;
   try {
-    await api.tacos.crear({
+    const data = await api.tacos.crear({
       id_bloque: idBloque.value,
-      cantidad: Number(crearTaco.cantidad) || 1,
-      espesor_corte_m: espesor,
+      cantidad: Number(cantidad) || 1,
+      espesor_corte_m: Number(espesor_m),
       largo_taco_m: b.value.ancho_m,
       alto_taco_m: b.value.alto_m
     });
-    ui.success('Taco creado manualmente.');
+    ui.success(
+      Number(cantidad) === 1
+        ? 'Taco creado manualmente.'
+        : `${data.items.length} tacos creados manualmente.`
+    );
     crearTaco.open = false;
-    crearTaco.espesor = '';
-    crearTaco.cantidad = 1;
     await cargar();
   } catch (e) {
     crearTaco.error = mensajeDeError(e);
@@ -180,31 +180,19 @@ async function crearTacoManual() {
   }
 }
 
-async function cerrarBloque(permitir = false) {
-  cierre.busy = true;
-  try {
-    const data = await api.balance.cerrar({
-      id_bloque: idBloque.value,
-      version: b.value.version,
-      permitir_faltante: permitir
-    });
+function alCerrar(data) {
+  const asignado = Number(data?.merma_global?.asignado_kg || 0);
+  if (asignado > 0) {
+    ui.success(`Bloque cerrado. Se asignaron ${kg(asignado)} de merma global.`);
+  } else if (data?.alerta_faltante) {
     ui.success(
-      data.alerta_faltante
-        ? `Bloque cerrado con faltante de ${m3(data.balance.faltante_m3)} (${pct(data.balance.pct_faltante, 2)}).`
-        : 'Bloque cerrado correctamente.'
+      `Bloque cerrado con faltante de ${m3(data.balance.faltante_m3)} (${pct(data.balance.pct_faltante, 2)}).`
     );
-    cierre.open = false;
-    await cargar();
-  } catch (e) {
-    if (e.code === 'CONFLICT' && e.details?.balance) {
-      cierre.info = e.details;
-      cierre.open = true;
-    } else {
-      ui.error(mensajeDeError(e));
-    }
-  } finally {
-    cierre.busy = false;
+  } else {
+    ui.success('Bloque cerrado correctamente.');
   }
+  cierre.open = false;
+  cargar();
 }
 
 async function reabrirBloque(motivo) {
@@ -314,7 +302,7 @@ const puedeAnular = computed(
           >
             <Scissors class="h-3.5 w-3.5" /> Planificar precorte
           </AppButton>
-          <AppButton v-if="puedeCerrar" variant="primary" size="sm" @click="cerrarBloque(false)">
+          <AppButton v-if="puedeCerrar" variant="primary" size="sm" @click="cierre.open = true">
             <CheckCircle2 class="h-3.5 w-3.5" /> Cerrar bloque
           </AppButton>
           <AppButton v-if="puedeReabrir" variant="secondary" size="sm" @click="reabrir.open = true">
@@ -595,58 +583,23 @@ const puedeAnular = computed(
       @confirm="ejecutarAccionTaco"
     />
 
-    <AppModal :open="crearTaco.open" title="Crear taco manual" subtitle="Corte transversal sin plan de precorte" size="sm" @close="crearTaco.open = false">
-      <div class="space-y-3">
-        <div>
-          <label class="label" for="taco-cant">Cantidad de tacos</label>
-          <input id="taco-cant" v-model.number="crearTaco.cantidad" type="number" min="1" max="200" class="input num" />
-        </div>
-        <div>
-          <label class="label" for="taco-esp">Espesor de corte (m)</label>
-          <input id="taco-esp" v-model="crearTaco.espesor" type="number" step="0.001" min="0.001" class="input num" placeholder="1.000" />
-          <p class="mt-1 text-[10px] text-muted">El largo y alto del taco se toman del bloque: {{ b?.ancho_m?.toFixed(2) }} × {{ b?.alto_m?.toFixed(2) }} m.</p>
-        </div>
-        <p v-if="crearTaco.error" class="rounded border border-bad/30 bg-bad-soft px-3 py-2 text-xs text-bad">{{ crearTaco.error }}</p>
-      </div>
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <AppButton variant="secondary" @click="crearTaco.open = false">Cancelar</AppButton>
-          <AppButton variant="primary" :loading="crearTaco.busy" @click="crearTacoManual">Crear taco</AppButton>
-        </div>
-      </template>
-    </AppModal>
+    <CorteLoteModal
+      :open="crearTaco.open"
+      :disponible-m="disponibleTaco"
+      :espesor-sugerido="1"
+      :busy="crearTaco.busy"
+      :error="crearTaco.error"
+      accion="Crear"
+      @close="crearTaco.open = false"
+      @confirm="crearTacosLote"
+    />
 
-    <AppModal :open="cierre.open" title="Faltante superior al umbral" size="md" @close="cierre.open = false">
-      <div v-if="cierre.info" class="space-y-3">
-        <p class="text-sm text-ink-soft">
-          El cierre estricto detecto un faltante inexplicado mayor al umbral permitido. Puedes revisar los pesajes o autorizar el cierre con faltante.
-        </p>
-        <div class="grid grid-cols-3 gap-2 text-center">
-          <div class="rounded border border-line bg-canvas p-2">
-            <p class="text-[10px] uppercase text-muted">Faltante</p>
-            <p class="num text-lg font-bold text-bad">{{ m3Num(cierre.info.balance?.faltante_m3) }}</p>
-            <p class="text-[9px] text-muted">m³</p>
-          </div>
-          <div class="rounded border border-line bg-canvas p-2">
-            <p class="text-[10px] uppercase text-muted">% del bloque</p>
-            <p class="num text-lg font-bold text-bad">{{ pct(cierre.info.balance?.pct_faltante, 2) }}</p>
-          </div>
-          <div class="rounded border border-line bg-canvas p-2">
-            <p class="text-[10px] uppercase text-muted">Umbral</p>
-            <p class="num text-lg font-bold text-ink">{{ pct(cierre.info.umbral_pct, 2) }}</p>
-          </div>
-        </div>
-        <p class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          Al autorizar, el bloque quedara Procesado con una alerta de faltante registrada en el balance.
-        </p>
-      </div>
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <AppButton variant="secondary" @click="cierre.open = false">Revisar pesajes</AppButton>
-          <AppButton variant="danger" :loading="cierre.busy" @click="cerrarBloque(true)">Cerrar con faltante</AppButton>
-        </div>
-      </template>
-    </AppModal>
+    <CierreBloqueModal
+      :open="cierre.open"
+      :id-bloque="idBloque"
+      @close="cierre.open = false"
+      @closed="alCerrar"
+    />
 
     <ConfirmDialog
       :open="reabrir.open"

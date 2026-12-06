@@ -1,12 +1,14 @@
 import { queryCache } from './queryCache.js';
 
 // Prefijos de cache que quedan obsoletos tras cada mutacion.
-const ORDENES = ['ordenes.', 'tacos.', 'pedidos.', 'bloques.', 'balance.', 'dashboard.'];
+const ORDENES = ['ordenes.', 'tacos.', 'pedidos.', 'bloques.', 'balance.', 'dashboard.', 'mermas.'];
 const TACOS = ['tacos.', 'bloques.', 'ordenes.', 'balance.', 'dashboard.', 'mermas.'];
 const BLOQUES = ['bloques.', 'tacos.', 'precorte.', 'balance.', 'dashboard.'];
+const CIERRE = ['bloques.', 'tacos.', 'precorte.', 'balance.', 'dashboard.', 'mermas.'];
 const PRECORTES = ['precorte.', 'bloques.', 'tacos.', 'ordenes.', 'balance.', 'dashboard.'];
 const PEDIDOS = ['pedidos.', 'balance.', 'dashboard.'];
 const MERMAS = ['mermas.', 'balance.', 'bloques.', 'tacos.', 'dashboard.'];
+const MERMAS_GLOBAL = ['mermas.', 'balance.', 'bloques.', 'dashboard.'];
 const CONFIG = ['config.', 'catalogo.'];
 const MAQUINAS = ['maquinas.', 'admin.maquinas.', 'dashboard.'];
 const USUARIOS = ['admin.usuarios.', 'usuarios.'];
@@ -14,6 +16,7 @@ const RENDIMIENTOS = ['rendimientos.', 'ordenes.', 'dashboard.'];
 
 const MAPA = {
   'ordenes.crear': ORDENES,
+  'ordenes.crearLote': ORDENES,
   'ordenes.iniciar': ORDENES,
   'ordenes.reportar': ORDENES,
   'ordenes.cerrar': ORDENES,
@@ -27,7 +30,7 @@ const MAPA = {
   'bloques.crear': BLOQUES,
   'bloques.actualizar': BLOQUES,
   'bloques.recalcular': BLOQUES,
-  'bloques.cerrar': BLOQUES,
+  'bloques.cerrar': CIERRE,
   'bloques.anular': BLOQUES,
   'admin.bloques.reabrir': BLOQUES,
 
@@ -41,7 +44,9 @@ const MAPA = {
 
   'mermas.crear': MERMAS,
   'mermas.anular': MERMAS,
-  'balance.cerrar': ['balance.', 'bloques.', 'dashboard.'],
+  'mermas.global.crear': MERMAS_GLOBAL,
+  'mermas.global.anular': MERMAS_GLOBAL,
+  'balance.cerrar': CIERRE,
 
   'config.set': CONFIG,
 

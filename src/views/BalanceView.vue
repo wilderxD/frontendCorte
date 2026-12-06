@@ -16,9 +16,10 @@ import DensidadChip from '../components/ui/DensidadChip.vue';
 import BalanceBar from '../components/ui/BalanceBar.vue';
 import PaginationBar from '../components/ui/PaginationBar.vue';
 import AppButton from '../components/ui/AppButton.vue';
-import AppModal from '../components/ui/AppModal.vue';
 import ConfirmDialog from '../components/ui/ConfirmDialog.vue';
 import MermaForm from '../components/ui/MermaForm.vue';
+import CierreBloqueModal from '../components/ui/CierreBloqueModal.vue';
+import MermaGlobalModal from '../components/ui/MermaGlobalModal.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import AppSpinner from '../components/ui/AppSpinner.vue';
 import { api } from '../api/actions';
@@ -51,7 +52,8 @@ const filtros = reactive({
 
 const detalle = ref(null);
 const mermas = ref([]);
-const cierre = reactive({ open: false, info: null, busy: false });
+const cierre = reactive({ open: false });
+const globalOpen = ref(false);
 const mermaAnular = reactive({ open: false, merma: null, busy: false });
 
 const umbral = computed(() => Number(detalle.value?.umbral_pct ?? resumen.value.umbral_pct ?? 3));
@@ -132,31 +134,19 @@ function setOffset(offset) {
   cargarGlobal();
 }
 
-async function cerrarBloque(permitir = false) {
-  cierre.busy = true;
-  try {
-    const data = await api.balance.cerrar({
-      id_bloque: idBloque.value,
-      version: bloque.value.version,
-      permitir_faltante: permitir
-    });
+function alCerrar(data) {
+  const asignado = Number(data?.merma_global?.asignado_kg || 0);
+  if (asignado > 0) {
+    ui.success(`Bloque cerrado. Se asignaron ${kg(asignado)} de merma global.`);
+  } else if (data?.alerta_faltante) {
     ui.success(
-      data.alerta_faltante
-        ? `Bloque cerrado con faltante de ${m3(data.balance.faltante_m3)} (${pct(data.balance.pct_faltante, 2)}).`
-        : 'Bloque cerrado correctamente.'
+      `Bloque cerrado con faltante de ${m3(data.balance.faltante_m3)} (${pct(data.balance.pct_faltante, 2)}).`
     );
-    cierre.open = false;
-    await cargar();
-  } catch (e) {
-    if (e.code === 'CONFLICT' && e.details?.balance) {
-      cierre.info = e.details;
-      cierre.open = true;
-    } else {
-      ui.error(mensajeDeError(e));
-    }
-  } finally {
-    cierre.busy = false;
+  } else {
+    ui.success('Bloque cerrado correctamente.');
   }
+  cierre.open = false;
+  cargar();
 }
 
 async function anularMerma(motivo) {
@@ -180,6 +170,14 @@ async function anularMerma(motivo) {
     <template v-if="!esDetalle">
       <PageHeader title="Mermas y balance" subtitle="Conciliacion volumetrica y estado de cierre por bloque">
         <template #actions>
+          <AppButton
+            v-if="auth.can('mermas.global.list')"
+            variant="secondary"
+            size="sm"
+            @click="globalOpen = true"
+          >
+            <Scale class="h-3.5 w-3.5" /> Merma global
+          </AppButton>
           <AppButton variant="secondary" size="sm" :loading="loading" @click="cargarGlobal">
             <RefreshCw class="h-3.5 w-3.5" /> Actualizar
           </AppButton>
@@ -313,7 +311,7 @@ async function anularMerma(motivo) {
               v-if="auth.can('balance.cerrar') && bloque.estado !== 'Procesado' && bloque.estado !== 'Anulado'"
               variant="primary"
               size="sm"
-              @click="cerrarBloque(false)"
+              @click="cierre.open = true"
             >
               <CheckCircle2 class="h-3.5 w-3.5" /> Cerrar bloque
             </AppButton>
@@ -474,34 +472,18 @@ async function anularMerma(motivo) {
       </template>
     </template>
 
-    <AppModal :open="cierre.open" title="Faltante superior al umbral" size="md" @close="cierre.open = false">
-      <div v-if="cierre.info" class="space-y-3">
-        <p class="text-sm text-ink-soft">
-          El cierre estricto rechazo el bloque porque el faltante inexplicado supera el umbral. Revisa la bitacora o autoriza el cierre.
-        </p>
-        <div class="grid grid-cols-3 gap-2 text-center">
-          <div class="rounded border border-line bg-canvas p-2">
-            <p class="text-[10px] uppercase text-muted">Faltante</p>
-            <p class="num text-lg font-bold text-bad">{{ m3Num(cierre.info.balance?.faltante_m3) }}</p>
-            <p class="text-[9px] text-muted">m³</p>
-          </div>
-          <div class="rounded border border-line bg-canvas p-2">
-            <p class="text-[10px] uppercase text-muted">% del bloque</p>
-            <p class="num text-lg font-bold text-bad">{{ pct(cierre.info.balance?.pct_faltante, 2) }}</p>
-          </div>
-          <div class="rounded border border-line bg-canvas p-2">
-            <p class="text-[10px] uppercase text-muted">Umbral</p>
-            <p class="num text-lg font-bold text-ink">{{ pct(cierre.info.umbral_pct, 2) }}</p>
-          </div>
-        </div>
-      </div>
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <AppButton variant="secondary" @click="cierre.open = false">Revisar pesajes</AppButton>
-          <AppButton variant="danger" :loading="cierre.busy" @click="cerrarBloque(true)">Cerrar con faltante</AppButton>
-        </div>
-      </template>
-    </AppModal>
+    <CierreBloqueModal
+      :open="cierre.open"
+      :id-bloque="bloque?.id_bloque || ''"
+      @close="cierre.open = false"
+      @closed="alCerrar"
+    />
+
+    <MermaGlobalModal
+      :open="globalOpen"
+      @close="globalOpen = false"
+      @changed="cargarGlobal"
+    />
 
     <ConfirmDialog
       :open="mermaAnular.open"

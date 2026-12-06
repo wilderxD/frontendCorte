@@ -25,6 +25,7 @@ export const api = {
     crear: (payload) => call('bloques.crear', payload),
     actualizar: (payload) => call('bloques.actualizar', payload),
     recalcular: (idBloque) => call('bloques.recalcular', { id_bloque: idBloque }),
+    cierrePreview: (idBloque) => call('bloques.cierrePreview', { id_bloque: idBloque }),
     cerrar: (payload) => call('bloques.cerrar', payload),
     anular: (payload) => call('bloques.anular', payload),
     reabrir: (payload) => call('admin.bloques.reabrir', payload)
@@ -52,6 +53,11 @@ export const api = {
   pedidos: {
     list: (payload = {}) => call('pedidos.list', payload),
     get: (idLinea) => call('pedidos.get', { id_linea: idLinea }),
+    plan: (idLinea, limiteTacos, tacos) => call('pedidos.plan', {
+      id_linea: idLinea,
+      ...(limiteTacos ? { limite_tacos: limiteTacos } : {}),
+      ...(Array.isArray(tacos) && tacos.length ? { tacos } : {})
+    }),
     importar: (payload) => call('pedidos.importar', payload),
     sincronizar: (payload = {}) => call('pedidos.sincronizar', payload)
   },
@@ -64,6 +70,7 @@ export const api = {
   ordenes: {
     proyectar: (idTaco, idLinea) => call('ordenes.proyectar', { id_taco: idTaco, id_linea: idLinea }),
     crear: (payload) => call('ordenes.crear', payload),
+    crearLote: (payload) => call('ordenes.crearLote', payload),
     list: (payload = {}) => call('ordenes.list', payload),
     get: (idOrden) => call('ordenes.get', { id_orden: idOrden }),
     cola: (payload = {}) => call('ordenes.cola', payload),
@@ -82,7 +89,13 @@ export const api = {
     list: (payload = {}) => call('mermas.list', payload),
     get: (idMerma) => call('mermas.get', { id_merma: idMerma }),
     anular: (payload) => call('mermas.anular', payload),
-    conciliacion: (idBloque) => call('mermas.conciliacion', { id_bloque: idBloque })
+    conciliacion: (idBloque) => call('mermas.conciliacion', { id_bloque: idBloque }),
+    global: {
+      crear: (payload) => call('mermas.global.crear', payload),
+      list: (payload = {}) => call('mermas.global.list', payload),
+      get: (idAporte) => call('mermas.global.get', { id_aporte: idAporte }),
+      anular: (payload) => call('mermas.global.anular', payload)
+    }
   },
 
   balance: {
