@@ -8,16 +8,20 @@ import AppSpinner from '../components/ui/AppSpinner.vue';
 import AppModal from '../components/ui/AppModal.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import DensidadChip from '../components/ui/DensidadChip.vue';
+import FreshnessChip from '../components/ui/FreshnessChip.vue';
 import { api } from '../api/actions';
 import { mensajeDeError } from '../api/errors';
 import { useUiStore } from '../stores/ui';
 import { fecha, hora, m3, medidaPieza, unidades } from '../utils/format';
+import { useAutoRefresh } from '../composables/useAutoRefresh';
 
 const ui = useUiStore();
 
 const items = ref([]);
 const total = ref(0);
 const loading = ref(true);
+const refreshing = ref(false);
+const actualizadoEn = ref(0);
 const error = ref('');
 
 const seleccion = ref(null);
@@ -43,8 +47,9 @@ function claseDesviacion(pct) {
   return 'text-ok';
 }
 
-async function cargar() {
-  loading.value = true;
+async function cargar(silencioso = false) {
+  if (silencioso) refreshing.value = true;
+  else loading.value = true;
   error.value = '';
   try {
     const data = await api.ordenes.list({ estado: 'REPORTADA', limit: 200, offset: 0 });
@@ -54,10 +59,19 @@ async function cargar() {
     error.value = mensajeDeError(e);
   } finally {
     loading.value = false;
+    refreshing.value = false;
+    actualizadoEn.value = Date.now();
   }
 }
 
 onMounted(cargar);
+
+useAutoRefresh({
+  areas: ['ordenes'],
+  cada: 20000,
+  alCambiar: () => cargar(true),
+  pausar: () => busy.value || Boolean(seleccion.value)
+});
 
 function abrir(orden) {
   seleccion.value = orden;
@@ -102,14 +116,15 @@ async function validar() {
   <AppShell>
     <PageHeader title="Por entregar" subtitle="Ordenes reportadas por planta pendientes de validacion del jefe">
       <template #actions>
-        <AppButton variant="secondary" size="sm" :loading="loading" @click="cargar">
+        <FreshnessChip :ts="actualizadoEn" :refreshing="refreshing" />
+        <AppButton variant="secondary" size="sm" :loading="loading" @click="cargar()">
           <RefreshCw class="h-3.5 w-3.5" /> Actualizar
         </AppButton>
       </template>
     </PageHeader>
 
     <AppSpinner v-if="loading && !items.length" :loading="true" />
-    <AppSpinner v-else-if="error" :error="error" @retry="cargar" />
+    <AppSpinner v-else-if="error && !items.length" :error="error" @retry="cargar()" />
 
     <template v-else>
       <div class="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">

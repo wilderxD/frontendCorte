@@ -119,6 +119,12 @@ try {
   assert.ok(enums.densidades.length > 0);
   ok('auth.me + catalogo', `${enums.densidades.length} densidades`);
 
+  // 3c. Huella de revision del backend
+  const rev1 = await api.sistema.revision(['bloques', 'ordenes', 'tacos', 'config']);
+  assert.ok(/^[0-9a-f]{8}$/.test(rev1.revision), rev1.revision);
+  assert.deepEqual(Object.keys(rev1.areas).sort(), ['bloques', 'config', 'ordenes', 'tacos']);
+  ok('sistema.revision', rev1.revision);
+
   // 3b. Rotacion de refresh y reintento automatico ante token invalido
   const refreshed = await refreshSession();
   assert.ok(refreshed.access_token);
@@ -159,6 +165,12 @@ try {
   assert.equal(tacos.items.length, 2);
   assert.equal(tacos.items[0].estado, 'Disponible');
   ok('bloques.crear + tacos.crear', `${idBloque} · ${tacos.items.length} tacos`);
+
+  // 5b. La escritura cambia solo la huella del area afectada
+  const rev2 = await api.sistema.revision(['bloques', 'ordenes']);
+  assert.notEqual(rev2.areas.bloques, rev1.areas.bloques, 'bloques debe cambiar');
+  assert.equal(rev2.areas.ordenes, rev1.areas.ordenes, 'ordenes no debe cambiar');
+  ok('sistema.revision invalida por area');
 
   // 6. Importacion (frontend envia filas, no archivo)
   const imp = await api.pedidos.importar({

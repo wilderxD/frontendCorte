@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ArrowRight, Layers, RefreshCw, Scale, Scissors } from 'lucide-vue-next';
 import AppShell from '../components/layout/AppShell.vue';
@@ -12,11 +12,14 @@ import EmptyState from '../components/ui/EmptyState.vue';
 import AppSpinner from '../components/ui/AppSpinner.vue';
 import AppButton from '../components/ui/AppButton.vue';
 import MaquinaSelector from '../components/ui/MaquinaSelector.vue';
+import FreshnessChip from '../components/ui/FreshnessChip.vue';
 import { api } from '../api/actions';
 import { mensajeDeError } from '../api/errors';
 import { useAuthStore } from '../stores/auth';
 import { useUiStore } from '../stores/ui';
 import { useMaquina } from '../composables/useMaquina';
+import { useQuery } from '../composables/useQuery';
+import { useAutoRefresh } from '../composables/useAutoRefresh';
 import { medidaPieza, m3, unidades } from '../utils/format';
 
 const auth = useAuthStore();
@@ -24,42 +27,53 @@ const ui = useUiStore();
 const router = useRouter();
 const { maquinas, id: maquinaId, requerida: maquinaRequerida } = useMaquina();
 
-const cola = ref([]);
+const consulta = useQuery({
+  key: ['ordenes.cola', { limit: 50 }],
+  fetcher: () => api.ordenes.cola({ limit: 50 }),
+  maxAge: 30000
+});
+
+const cola = computed(() => consulta.data.value?.items || []);
+const loading = consulta.loading;
+const refreshing = consulta.refreshing;
+const actualizadoEn = consulta.actualizadoEn;
+const error = computed(() => (consulta.error.value ? mensajeDeError(consulta.error.value) : ''));
+const idMantener = ref('');
+
 const seleccionada = ref(null);
 const ultima = ref(null);
-const loading = ref(true);
 const busy = ref(false);
-const error = ref('');
 const tab = ref('corte');
 
 const contexto = computed(() => ultima.value || seleccionada.value);
 const bloque = computed(() => contexto.value?.bloque || null);
 
-async function cargar(mantenerId = '') {
-  loading.value = true;
-  error.value = '';
-  try {
-    const data = await api.ordenes.cola({ limit: 50 });
-    cola.value = data.items || [];
-
-    if (mantenerId) {
-      const hit = cola.value.find((o) => o.id_orden === mantenerId);
-      if (hit) {
-        seleccionada.value = hit;
-        return;
-      }
+watch(cola, (items) => {
+  const keep = idMantener.value;
+  if (keep) {
+    const hit = items.find((o) => o.id_orden === keep);
+    if (hit) {
+      seleccionada.value = hit;
+      idMantener.value = '';
+      return;
     }
-    if (!seleccionada.value || !cola.value.some((o) => o.id_orden === seleccionada.value.id_orden)) {
-      if (!ultima.value) seleccionada.value = cola.value[0] || null;
-    }
-  } catch (e) {
-    error.value = mensajeDeError(e);
-  } finally {
-    loading.value = false;
   }
+  if (!seleccionada.value || !items.some((o) => o.id_orden === seleccionada.value.id_orden)) {
+    if (!ultima.value) seleccionada.value = items[0] || null;
+  }
+}, { immediate: true });
+
+async function cargar(mantenerId = '') {
+  idMantener.value = mantenerId || '';
+  await consulta.refrescar();
 }
 
-onMounted(cargar);
+useAutoRefresh({
+  areas: ['ordenes', 'tacos'],
+  cada: 20000,
+  alCambiar: () => cargar(),
+  pausar: () => busy.value
+});
 
 function seleccionar(o) {
   ultima.value = null;
@@ -154,14 +168,15 @@ async function refrescarContexto() {
   <AppShell>
     <PageHeader title="Terminal de planta" subtitle="Corte en curso, reporte de piezas y pesaje de merma">
       <template #actions>
-        <AppButton variant="secondary" size="sm" :loading="loading" @click="cargar()">
+        <FreshnessChip :ts="actualizadoEn" :refreshing="refreshing" />
+        <AppButton variant="secondary" size="sm" :loading="loading || refreshing" @click="cargar()">
           <RefreshCw class="h-3.5 w-3.5" /> Actualizar
         </AppButton>
       </template>
     </PageHeader>
 
     <AppSpinner v-if="loading && !cola.length && !contexto" :loading="true" />
-    <AppSpinner v-else-if="error" :error="error" @retry="cargar()" />
+    <AppSpinner v-else-if="error && !cola.length && !contexto" :error="error" @retry="cargar()" />
 
     <template v-else>
       <div class="mb-3 flex flex-wrap items-center gap-2">

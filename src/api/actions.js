@@ -124,5 +124,9 @@ export const api = {
     asignacion: (payload = {}) => call('sugerencias.asignacion', payload),
     precorte: (payload) => call('sugerencias.precorte', payload),
     plan: (payload) => call('sugerencias.plan', payload)
+  },
+
+  sistema: {
+    revision: (areas) => call('sistema.revision', areas && areas.length ? { areas } : {})
   }
 };

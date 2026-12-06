@@ -1,3 +1,5 @@
+import { queryCache } from './queryCache.js';
+
 const URL_KEY = 'ec.apiUrl';
 
 function envUrl() {
@@ -18,8 +20,10 @@ export function getApiUrl() {
 
 export function setApiUrl(url) {
   const clean = String(url || '').trim();
+  const antes = (localStorage.getItem(URL_KEY) || '').trim();
   if (clean) localStorage.setItem(URL_KEY, clean);
   else localStorage.removeItem(URL_KEY);
+  if (antes !== clean) queryCache.limpiarTodo();
 }
 
 export function apiUrlConfigured() {

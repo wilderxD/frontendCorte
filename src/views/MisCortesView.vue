@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, reactive } from 'vue';
 import { CalendarDays, Factory, Layers, PlayCircle, RefreshCw, Scale, Search } from 'lucide-vue-next';
 import AppShell from '../components/layout/AppShell.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
@@ -11,6 +11,9 @@ import { api } from '../api/actions';
 import { mensajeDeError } from '../api/errors';
 import { useAuthStore } from '../stores/auth';
 import { fecha, hora, kg, m3, m3Num, medidaPieza, unidades } from '../utils/format';
+import { useQuery } from '../composables/useQuery';
+import { useAutoRefresh } from '../composables/useAutoRefresh';
+import { useFiltrosUrl } from '../composables/useFiltrosUrl';
 
 const auth = useAuthStore();
 
@@ -29,13 +32,6 @@ const filtros = reactive({
   id_maquina: ''
 });
 
-const items = ref([]);
-const total = ref(0);
-const resumen = ref({});
-const merma = ref({});
-const pendientes = ref([]);
-const loading = ref(true);
-const error = ref('');
 let timer = null;
 
 const maquinas = computed(() => auth.maquinas || []);
@@ -100,19 +96,27 @@ function claseDesviacion(pct) {
   return 'text-ok';
 }
 
-async function cargar() {
-  loading.value = true;
-  error.value = '';
-  try {
-    const payload = {
-      fecha_desde: filtros.desde || undefined,
-      fecha_hasta: filtros.hasta || undefined,
-      limit: 500,
-      offset: 0
-    };
-    if (filtros.texto.trim()) payload.texto = filtros.texto.trim();
-    if (filtros.id_maquina) payload.id_maquina = filtros.id_maquina;
+function construirPayload() {
+  const payload = {
+    fecha_desde: filtros.desde || undefined,
+    fecha_hasta: filtros.hasta || undefined,
+    limit: 500,
+    offset: 0
+  };
+  if (filtros.texto.trim()) payload.texto = filtros.texto.trim();
+  if (filtros.id_maquina) payload.id_maquina = filtros.id_maquina;
+  return payload;
+}
 
+const consulta = useQuery({
+  key: () => ['misCortes', {
+    desde: filtros.desde,
+    hasta: filtros.hasta,
+    texto: filtros.texto.trim(),
+    id_maquina: filtros.id_maquina
+  }],
+  fetcher: async () => {
+    const payload = construirPayload();
     const [ordenes, mermas, cola] = await Promise.all([
       api.ordenes.list(payload),
       api.mermas.list({
@@ -123,19 +127,51 @@ async function cargar() {
       api.ordenes.cola({ limit: 20 }).catch(() => ({ items: [] }))
     ]);
 
-    items.value = ordenes.items || [];
-    total.value = ordenes.total || 0;
-    resumen.value = ordenes.resumen || {};
-    merma.value = mermas.resumen || {};
-    pendientes.value = (cola.items || []).filter((o) => o.estado === 'EN_CORTE');
-  } catch (e) {
-    error.value = mensajeDeError(e);
-  } finally {
-    loading.value = false;
-  }
-}
+    return {
+      items: ordenes.items || [],
+      total: ordenes.total || 0,
+      resumen: ordenes.resumen || {},
+      merma: mermas.resumen || {},
+      pendientes: (cola.items || []).filter((o) => o.estado === 'EN_CORTE')
+    };
+  },
+  maxAge: 60000
+});
 
-onMounted(cargar);
+const items = computed(() => consulta.data.value?.items || []);
+const total = computed(() => consulta.data.value?.total || 0);
+const resumen = computed(() => consulta.data.value?.resumen || {});
+const merma = computed(() => consulta.data.value?.merma || {});
+const pendientes = computed(() => consulta.data.value?.pendientes || []);
+const loading = computed(() => consulta.loading.value && !consulta.data.value);
+const refreshing = consulta.refreshing;
+const error = computed(() => (consulta.error.value ? mensajeDeError(consulta.error.value) : ''));
+const cargar = consulta.refrescar;
+
+useFiltrosUrl(
+  filtros,
+  {
+    desde: 'string',
+    hasta: 'string',
+    texto: 'string',
+    id_maquina: 'string'
+  },
+  {
+    defaults: {
+      desde: filtros.desde,
+      hasta: filtros.hasta,
+      texto: '',
+      id_maquina: ''
+    },
+    alCambiar: () => cargar()
+  }
+);
+
+useAutoRefresh({
+  areas: ['ordenes', 'mermas'],
+  cada: 60000,
+  alCambiar: () => cargar()
+});
 
 function buscar() {
   clearTimeout(timer);
@@ -165,6 +201,7 @@ function rango(tipo) {
   <AppShell>
     <PageHeader title="Mis cortes" subtitle="Tus cortes reportados, agrupados por dia">
       <template #actions>
+        <span v-if="refreshing" class="text-[11px] text-muted">Actualizando…</span>
         <AppButton variant="secondary" size="sm" :loading="loading" @click="cargar">
           <RefreshCw class="h-3.5 w-3.5" /> Actualizar
         </AppButton>
@@ -172,7 +209,7 @@ function rango(tipo) {
     </PageHeader>
 
     <AppSpinner v-if="loading && !items.length" :loading="true" />
-    <AppSpinner v-else-if="error" :error="error" @retry="cargar" />
+    <AppSpinner v-else-if="error && !items.length" :error="error" @retry="cargar" />
 
     <template v-else>
       <div class="mb-4 grid grid-cols-2 gap-2 lg:grid-cols-4">

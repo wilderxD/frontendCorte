@@ -18,15 +18,14 @@ import { useAuthStore } from '../stores/auth';
 import { useCatalogoStore } from '../stores/catalogo';
 import { useUiStore } from '../stores/ui';
 import { m3, m3Num } from '../utils/format';
+import { useQuery } from '../composables/useQuery';
+import { useFiltrosUrl } from '../composables/useFiltrosUrl';
 
 const auth = useAuthStore();
 const catalogo = useCatalogoStore();
 const ui = useUiStore();
 const router = useRouter();
 
-const lista = ref({ items: [], total: 0, resumen: { por_estado: {} } });
-const loading = ref(true);
-const error = ref('');
 const filtros = reactive({ estado: '', densidad_kg_m3: '', texto: '', limit: 30, offset: 0 });
 const detalle = ref(null);
 const accion = reactive({ open: false, tipo: '', taco: null, busy: false });
@@ -34,27 +33,45 @@ const espesor = reactive({ open: false, value: '', busy: false, error: '' });
 
 let timer = null;
 
-const resumen = computed(() => lista.value.resumen || { por_estado: {} });
+const consultaPayload = computed(() => {
+  const payload = { limit: filtros.limit, offset: filtros.offset };
+  if (filtros.estado) payload.estado = filtros.estado;
+  if (filtros.densidad_kg_m3) payload.densidad_kg_m3 = Number(filtros.densidad_kg_m3);
+  if (filtros.texto.trim()) payload.texto = filtros.texto.trim();
+  return payload;
+});
 
-async function cargar() {
-  loading.value = true;
-  error.value = '';
-  try {
-    const payload = { limit: filtros.limit, offset: filtros.offset };
-    if (filtros.estado) payload.estado = filtros.estado;
-    if (filtros.densidad_kg_m3) payload.densidad_kg_m3 = Number(filtros.densidad_kg_m3);
-    if (filtros.texto.trim()) payload.texto = filtros.texto.trim();
-    lista.value = await api.tacos.list(payload);
-  } catch (e) {
-    error.value = mensajeDeError(e);
-  } finally {
-    loading.value = false;
+const consulta = useQuery({
+  key: () => ['tacos.list', consultaPayload.value],
+  fetcher: () => api.tacos.list(consultaPayload.value),
+  maxAge: 45000
+});
+
+const lista = computed(() => consulta.data.value || {
+  items: [],
+  total: 0,
+  limit: filtros.limit,
+  offset: filtros.offset,
+  resumen: { por_estado: {} }
+});
+const loading = computed(() => consulta.loading.value && !consulta.data.value);
+const refreshing = consulta.refreshing;
+const error = computed(() => (consulta.error.value ? mensajeDeError(consulta.error.value) : ''));
+const cargar = consulta.refrescar;
+
+useFiltrosUrl(
+  filtros,
+  { estado: 'string', densidad_kg_m3: 'string', texto: 'string', offset: 'number' },
+  {
+    defaults: { estado: '', densidad_kg_m3: '', texto: '', offset: 0 },
+    alCambiar: () => cargar()
   }
-}
+);
+
+const resumen = computed(() => lista.value.resumen || { por_estado: {} });
 
 onMounted(async () => {
   await catalogo.load().catch(() => {});
-  cargar();
 });
 
 function buscar() {
@@ -143,6 +160,7 @@ async function guardarEspesor() {
   <AppShell>
     <PageHeader title="Inventario de tacos" subtitle="Sub-bloques disponibles, asignados, cortados y liquidados">
       <template #actions>
+        <span v-if="refreshing" class="text-[11px] text-muted">Actualizando…</span>
         <AppButton variant="secondary" size="sm" :loading="loading" @click="cargar">
           <RefreshCw class="h-3.5 w-3.5" /> Actualizar
         </AppButton>
@@ -207,7 +225,7 @@ async function guardarEspesor() {
       </div>
 
       <AppSpinner v-if="loading && !lista.items.length" :loading="true" />
-      <AppSpinner v-else-if="error" :error="error" @retry="cargar" />
+      <AppSpinner v-else-if="error && !lista.items.length" :error="error" @retry="cargar" />
       <EmptyState v-else-if="!lista.items.length" title="Sin tacos" message="El inventario de tacos aparece al confirmar un precorte." />
       <div v-else class="table-wrap">
         <table class="w-full border-collapse">

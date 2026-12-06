@@ -19,15 +19,15 @@ import { useCatalogoStore } from '../stores/catalogo';
 import { useUiStore } from '../stores/ui';
 import { dimensiones, fecha, m3, m3Num, pct } from '../utils/format';
 import { downloadCsv } from '../utils/csv';
+import { useQuery } from '../composables/useQuery';
+import { useAutoRefresh } from '../composables/useAutoRefresh';
+import { useFiltrosUrl } from '../composables/useFiltrosUrl';
 
 const auth = useAuthStore();
 const catalogo = useCatalogoStore();
 const ui = useUiStore();
 const router = useRouter();
 
-const lista = ref({ items: [], total: 0, resumen: {} });
-const loading = ref(true);
-const error = ref('');
 const modal = ref(false);
 
 const filtros = reactive({
@@ -44,30 +44,69 @@ let timer = null;
 
 const estados = computed(() => catalogo.estadosBloque);
 
-async function cargar() {
-  loading.value = true;
-  error.value = '';
-  try {
-    const payload = {
-      limit: filtros.limit,
-      offset: filtros.offset,
-      con_restante: filtros.con_restante,
-      incluir_anulados: filtros.incluir_anulados
-    };
-    if (filtros.estado) payload.estado = filtros.estado;
-    if (filtros.densidad_kg_m3) payload.densidad_kg_m3 = Number(filtros.densidad_kg_m3);
-    if (filtros.texto.trim()) payload.texto = filtros.texto.trim();
-    lista.value = await api.bloques.list(payload);
-  } catch (e) {
-    error.value = mensajeDeError(e);
-  } finally {
-    loading.value = false;
-  }
+function construirPayload() {
+  const payload = {
+    limit: filtros.limit,
+    offset: filtros.offset,
+    con_restante: filtros.con_restante,
+    incluir_anulados: filtros.incluir_anulados
+  };
+  if (filtros.estado) payload.estado = filtros.estado;
+  if (filtros.densidad_kg_m3) payload.densidad_kg_m3 = Number(filtros.densidad_kg_m3);
+  if (filtros.texto.trim()) payload.texto = filtros.texto.trim();
+  return payload;
 }
+
+const consulta = useQuery({
+  key: () => ['bloques.list', construirPayload()],
+  fetcher: () => api.bloques.list(construirPayload()),
+  maxAge: 60000
+});
+
+const lista = computed(() => consulta.data.value || {
+  items: [],
+  total: 0,
+  limit: filtros.limit,
+  offset: filtros.offset,
+  resumen: {}
+});
+const loading = computed(() => consulta.loading.value && !consulta.data.value);
+const refreshing = consulta.refreshing;
+const error = computed(() => (consulta.error.value ? mensajeDeError(consulta.error.value) : ''));
+const cargar = consulta.refrescar;
+
+useFiltrosUrl(
+  filtros,
+  {
+    estado: 'string',
+    densidad_kg_m3: 'string',
+    texto: 'string',
+    con_restante: 'bool',
+    incluir_anulados: 'bool',
+    offset: 'number'
+  },
+  {
+    defaults: {
+      estado: '',
+      densidad_kg_m3: '',
+      texto: '',
+      con_restante: false,
+      incluir_anulados: false,
+      offset: 0
+    },
+    alCambiar: () => cargar()
+  }
+);
 
 onMounted(async () => {
   await catalogo.load().catch(() => {});
-  cargar();
+});
+
+useAutoRefresh({
+  areas: ['bloques', 'tacos'],
+  cada: 60000,
+  alCambiar: () => cargar(),
+  pausar: () => modal.value
 });
 
 function buscar() {
@@ -125,6 +164,7 @@ function planificar(b) {
   <AppShell>
     <PageHeader title="Bloques de espuma" subtitle="Inventario fisico y avance de consumo por bloque">
       <template #actions>
+        <span v-if="refreshing" class="text-[11px] text-muted">Actualizando…</span>
         <AppButton variant="secondary" size="sm" :loading="loading" @click="cargar">
           <RefreshCw class="h-3.5 w-3.5" /> Actualizar
         </AppButton>
@@ -211,7 +251,7 @@ function planificar(b) {
       </div>
 
       <AppSpinner v-if="loading && !lista.items.length" :loading="true" />
-      <AppSpinner v-else-if="error" :error="error" @retry="cargar" />
+      <AppSpinner v-else-if="error && !lista.items.length" :error="error" @retry="cargar" />
       <EmptyState v-else-if="!lista.items.length" title="Sin bloques" message="No hay bloques que coincidan con los filtros." />
       <div v-else class="table-wrap">
         <table class="w-full border-collapse">

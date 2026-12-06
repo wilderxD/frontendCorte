@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowLeft,
@@ -26,6 +26,8 @@ import { mensajeDeError } from '../api/errors';
 import { useAuthStore } from '../stores/auth';
 import { useUiStore } from '../stores/ui';
 import { dimensiones, fecha, fechaHora, kg, m3, m3Num, pct } from '../utils/format';
+import { useQuery } from '../composables/useQuery';
+import { useAutoRefresh } from '../composables/useAutoRefresh';
 
 const route = useRoute();
 const router = useRouter();
@@ -33,12 +35,6 @@ const auth = useAuthStore();
 const ui = useUiStore();
 
 const idBloque = computed(() => String(route.params.id));
-const detalle = ref(null);
-const resumenGlobal = ref(null);
-const mermas = ref([]);
-const precortes = ref([]);
-const loading = ref(true);
-const error = ref('');
 const tab = ref('tacos');
 
 const accionTaco = reactive({ open: false, tipo: '', taco: null, message: '', busy: false });
@@ -48,6 +44,37 @@ const anular = reactive({ open: false, busy: false });
 const crearTaco = reactive({ open: false, cantidad: 1, espesor: '', busy: false, error: '' });
 const mermaAnular = reactive({ open: false, merma: null, busy: false });
 const precorteAccion = reactive({ open: false, tipo: '', item: null, busy: false });
+
+const consulta = useQuery({
+  key: () => ['bloqueDetalle', { id: idBloque.value }],
+  fetcher: async () => {
+    const [detalle, mermas, precortes, resumenGlobal] = await Promise.all([
+      api.bloques.get(idBloque.value),
+      api.mermas.list({ id_bloque: idBloque.value, limit: 200 }),
+      auth.can('precorte.list')
+        ? api.precorte.list({ id_bloque: idBloque.value, limit: 50 })
+        : Promise.resolve({ items: [] }),
+      api.balance.get({ id_bloque: idBloque.value, limit: 1 })
+    ]);
+
+    return {
+      detalle,
+      mermas: mermas.items || [],
+      precortes: precortes.items || [],
+      resumenGlobal
+    };
+  },
+  maxAge: 45000
+});
+
+const detalle = computed(() => consulta.data.value?.detalle || null);
+const mermas = computed(() => consulta.data.value?.mermas || []);
+const precortes = computed(() => consulta.data.value?.precortes || []);
+const resumenGlobal = computed(() => consulta.data.value?.resumenGlobal || null);
+const loading = computed(() => consulta.loading.value && !consulta.data.value);
+const refreshing = consulta.refreshing;
+const error = computed(() => (consulta.error.value ? mensajeDeError(consulta.error.value) : ''));
+const cargar = consulta.refrescar;
 
 const b = computed(() => detalle.value?.bloque || null);
 const saldo = computed(() => detalle.value?.balance || {});
@@ -75,31 +102,18 @@ const segmentos = computed(() => {
 const mermasRegistradas = computed(() => mermas.value.filter((m) => m.estado === 'REGISTRADA'));
 const mermasAnuladas = computed(() => mermas.value.filter((m) => m.estado === 'ANULADA'));
 
-async function cargar() {
-  loading.value = true;
-  error.value = '';
-  try {
-    const [d, m, p, g] = await Promise.all([
-      api.bloques.get(idBloque.value),
-      api.mermas.list({ id_bloque: idBloque.value, limit: 200 }),
-      auth.can('precorte.list')
-        ? api.precorte.list({ id_bloque: idBloque.value, limit: 50 })
-        : Promise.resolve({ items: [] }),
-      api.balance.get({ id_bloque: idBloque.value, limit: 1 })
-    ]);
-    detalle.value = d;
-    mermas.value = m.items || [];
-    precortes.value = p.items || [];
-    resumenGlobal.value = g;
-  } catch (e) {
-    error.value = mensajeDeError(e);
-  } finally {
-    loading.value = false;
-  }
-}
+watch(idBloque, () => cargar());
 
-onMounted(cargar);
-watch(idBloque, cargar);
+useAutoRefresh({
+  areas: ['bloques', 'tacos', 'mermas', 'ordenes'],
+  cada: 45000,
+  alCambiar: () => cargar(),
+  pausar: () => (
+    accionTaco.open || accionTaco.busy || cierre.open || cierre.busy ||
+    reabrir.open || anular.open || crearTaco.open || crearTaco.busy ||
+    mermaAnular.open || mermaAnular.busy || precorteAccion.open || precorteAccion.busy
+  )
+});
 
 function abrirAccionTaco(tipo, taco) {
   accionTaco.tipo = tipo;
@@ -281,13 +295,14 @@ const puedeAnular = computed(
 <template>
   <AppShell>
     <AppSpinner v-if="loading && !detalle" :loading="true" />
-    <AppSpinner v-else-if="error" :error="error" @retry="cargar" />
+    <AppSpinner v-else-if="error && !detalle" :error="error" @retry="cargar" />
     <template v-else-if="detalle && b">
       <PageHeader :title="`Bloque #${b.codigo_lote || b.id_bloque}`" :subtitle="`${b.id_bloque} · ${dimensiones(b.alto_m, b.ancho_m, b.largo_m)}`">
         <template #actions>
           <AppButton variant="secondary" size="sm" @click="router.push('/bloques')">
             <ArrowLeft class="h-3.5 w-3.5" /> Volver
           </AppButton>
+          <span v-if="refreshing" class="text-[11px] text-muted">Actualizando…</span>
           <AppButton variant="secondary" size="sm" :loading="loading" @click="cargar">
             <RefreshCw class="h-3.5 w-3.5" /> Actualizar
           </AppButton>

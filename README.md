@@ -68,8 +68,10 @@ Luego apunta `VITE_API_URL` al Worker.
 | `npm run dev` | Vite en desarrollo |
 | `npm run build` | Build de producción en `dist/` |
 | `npm run preview` | Sirve el build localmente |
-| `npm run smoke` | Prueba el cliente API contra el backend simulado (22 endpoints) |
+| `npm run smoke` | Prueba el cliente API contra el backend simulado (24 endpoints) |
 | `npm run e2e` | E2E con Chrome del sistema; requiere `npm run build` antes |
+| `npm run check:cache` | Verifica la caché de consultas sin navegador |
+| `npm run check:invalidaciones` | Verifica el mapa de invalidación tras mutaciones |
 
 `smoke` y `e2e` levantan el backend real de `gas/` en el simulador de Apps Script
 de `tests/`, sin tocar Google Sheets.
@@ -81,13 +83,17 @@ configuración editable, alta y baja lógica de máquinas, sugerencia de precort
 confirmación → asignación a un pedido real, terminal completa (iniciar, reportar,
 pesar merma), validación y cierre desde `/por-entregar`, historial de cortes por
 día/operador/máquina, vista `/mis-cortes` del operario, RBAC y navegación móvil.
+También comprueba que una vista cacheada pinta sin esperar al backend, que una
+revisión distinta dispara un refetch y que los filtros se restauran desde la URL.
 
 ## Estructura
 
 ```
 web/
   src/
-    api/          transporte text/plain, refresh single-flight, errores, acciones
+    api/          transporte text/plain, refresh single-flight, errores, acciones,
+                  queryCache (SWR) e invalidaciones por mutación
+    composables/  useQuery, useAutoRefresh, useFiltrosUrl, useMaquina
     stores/       auth (sesion), catalogo (enums/densidades), ui (toasts)
     router/       rutas y guards por permiso
     components/   layout y sistema de UI
@@ -96,8 +102,10 @@ web/
   public/
     spike.html    prueba de CORS contra /exec
   scripts/
-    smoke-api.mjs prueba de integracion del cliente
-    e2e-smoke.mjs E2E con Chrome
+    smoke-api.mjs            prueba de integracion del cliente
+    e2e-smoke.mjs            E2E con Chrome
+    check-query-cache.mjs    cache SWR sin navegador
+    check-invalidaciones.mjs mapa de invalidacion
 ```
 
 ## Pantallas y endpoints
@@ -172,7 +180,70 @@ cero, no un valor de ejemplo.
   contraseña para desbloquear.
 - El `device_id` se genera una vez por navegador y se envía en cada llamada.
 
-## Permisos
+## Frescura de datos
+
+Apps Script no puede empujar cambios al navegador (no hay WebSockets ni SSE), así
+que el frontend combina **caché de consultas** con un **sondeo barato de revisión**:
+
+1. `sistema.revision` devuelve una huella por área (`ordenes`, `tacos`, `bloques`,
+   `pedidos`, `mermas`, `config`, ...). El backend la cachea 20 s y la invalida en
+   la misma escritura que modifica la hoja.
+2. Cada vista operativa consulta solo las áreas que usa, cada 20–60 s.
+3. Si la huella no cambió, no se pide ningún dato. Si cambió, se revalida la vista.
+
+### Caché de consultas (SWR)
+
+- Capa memoria (cambio de pestaña dentro de la SPA) + `sessionStorage` (sobrevive F5).
+- Clave: `ec.qc.1|<usuario>|<accion>|<payload estable>`.
+- Límites: 40 entradas en memoria, 200 KB por entrada persistida, TTL duro 10 min.
+- Al montar una vista con caché: se pinta al instante y se revalida en segundo plano.
+- Se limpia en logout, cambio de usuario, cambio de contraseña, sesión expirada y
+  cambio de `VITE_API_URL`.
+- `CACHE_VERSION` en `src/api/queryCache.js`: súbela si cambia la forma de los datos.
+
+### Invalidación tras mutaciones
+
+`src/api/invalidaciones.js` mapea 36 acciones (`ordenes.*`, `tacos.*`, `bloques.*`,
+`precorte.*`, `pedidos.*`, `mermas.*`, `config.set`, admin, rendimientos) a los
+prefijos de caché que quedan obsoletos. Se aplica solo cuando el backend confirma.
+
+Además, una respuesta que salió **antes** de una mutación no se recachea ni se
+reutiliza: `queryCache.set()` y la deduplicación de `useQuery` la descartan.
+
+### Auto-refresh por vista
+
+| Vista | Áreas | Intervalo |
+|---|---|---|
+| Terminal | `ordenes`, `tacos` | 20 s |
+| Por entregar | `ordenes` | 20 s |
+| Dashboard | `bloques`, `pedidos`, `ordenes`, `mermas` | 30 s |
+| Bloques | `bloques`, `tacos` | 60 s |
+| Detalle de bloque | `bloques`, `tacos`, `mermas`, `ordenes` | 45 s |
+| Mis cortes | `ordenes`, `mermas` | 60 s |
+| Historial | `ordenes`, `mermas` | solo al recuperar foco |
+
+- Se pausa en segundo plano, con modales abiertos o mientras hay una acción en curso.
+- Al volver a la pestaña o recuperar foco revisa de inmediato.
+- Si `sistema.revision` falla, aplica backoff 1× → 2× → 4× (máximo 120 s).
+
+`Precorte` y `Admin` quedan sin caché ni polling a propósito: son formularios con
+estado propio y un refresco automático podría pisar la edición del usuario.
+
+### Filtros en la URL
+
+`useFiltrosUrl` sincroniza los filtros de Tacos, Bloques, Pedidos, Historial y Mis
+cortes con la query string: sobreviven a F5, se comparten por enlace y funcionan
+con atrás/adelante. El scroll no salta al top cuando solo cambia la query.
+
+### Ajustes de diagnóstico
+
+- `localStorage['ec.autoRefreshMs'] = 2000`: baja el intervalo de sondeo (mínimo 1 s).
+  Útil para pruebas manuales; quítalo al terminar.
+- Los indicadores `Actualizado hace X` muestran la antigüedad del último fetch;
+  `Actualizando…` aparece durante una revalidación silenciosa.
+- Si falla una revalidación con datos en caché, la vista sigue mostrando los datos
+  y no interrumpe con un toast.
+
 
 La navegación y los botones se filtran con los `permisos` que devuelve `auth.me`.
 El backend sigue validando cada acción; ocultar un botón no es seguridad.
@@ -236,6 +307,13 @@ VITE_API_URL=https://script.google.com/macros/s/.../exec npm run build
 - La vista de sierra no registra conformidad dimensional; solo reporta cantidad.
 - La asignación de tacos a pedidos es una por una desde el modal; no hay
   auto-asignación masiva.
+- La frescura depende del sondeo: con la caché de 20 s del backend y un intervalo
+  de 30 s, un cambio externo puede tardar hasta ~50 s en verse. Bajar el intervalo
+  o el TTL aumenta el consumo de ejecuciones de Apps Script.
+- La revisión de `ordenes` es global; un OPERARIO puede recibir un aviso de cambio
+  y reconsultar su lista acotada, que seguirá mostrando solo sus cortes.
+- La caché es por pestaña (`sessionStorage`); dos pestañas del mismo usuario no
+  comparten datos, aunque ambas se mantienen frescas por revisión.
 - La PWA, las escrituras offline y el endurecimiento operativo quedan para F12.
 
 ## Siguiente fase sugerida

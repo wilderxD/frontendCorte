@@ -1,5 +1,7 @@
 import { gasPost } from './transport.js';
 import { ApiError, AUTH_RETRY_CODES, AUTH_FATAL_CODES } from './errors.js';
+import { queryCache } from './queryCache.js';
+import { invalidarTrasAccion } from './invalidaciones.js';
 import {
   deviceId,
   getAccessToken,
@@ -44,12 +46,16 @@ async function doRefresh() {
     });
   } catch (e) {
     clearSession();
+    queryCache.limpiarTodo();
+    queryCache.setScope('anon');
     emitExpired();
     throw new ApiError('AUTH_REQUIRED', e.message);
   }
 
   if (!res.ok) {
     clearSession();
+    queryCache.limpiarTodo();
+    queryCache.setScope('anon');
     emitExpired();
     throw new ApiError(res.error?.code, res.error?.message, res.error?.details, res.meta?.requestId);
   }
@@ -80,7 +86,10 @@ export async function call(action, payload = {}, opts = {}) {
     throw new ApiError('NETWORK', e.message);
   }
 
-  if (res.ok) return res.data;
+  if (res.ok) {
+    invalidarTrasAccion(action);
+    return res.data;
+  }
 
   const err = new ApiError(
     res.error?.code,
@@ -91,6 +100,8 @@ export async function call(action, payload = {}, opts = {}) {
 
   if (withAuth && AUTH_FATAL_CODES.has(err.code)) {
     clearSession();
+    queryCache.limpiarTodo();
+    queryCache.setScope('anon');
     emitExpired();
     throw err;
   }

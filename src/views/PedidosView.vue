@@ -20,6 +20,8 @@ import { mensajeDeError } from '../api/errors';
 import { useAuthStore } from '../stores/auth';
 import { useCatalogoStore } from '../stores/catalogo';
 import { fecha, medidaPieza, m3Num, unidades } from '../utils/format';
+import { useQuery } from '../composables/useQuery';
+import { useFiltrosUrl } from '../composables/useFiltrosUrl';
 
 const auth = useAuthStore();
 const catalogo = useCatalogoStore();
@@ -48,9 +50,6 @@ function leerEstados() {
   }
 }
 
-const lista = ref({ items: [], total: 0, resumen: {} });
-const loading = ref(true);
-const error = ref('');
 const asignar = reactive({ open: false, idLinea: '', densidad: 0 });
 const syncOpen = ref(false);
 const historial = reactive({ open: false, idLinea: '', pedido: null });
@@ -70,55 +69,89 @@ let timer = null;
 const resumen = computed(() => lista.value.resumen || {});
 const estadosCounts = computed(() => resumen.value.por_estado_erp || {});
 
-async function cargar() {
-  loading.value = true;
-  error.value = '';
-  try {
-    const payload = {
-      limit: filtros.limit,
-      offset: filtros.offset,
-      solo_pendientes: filtros.solo_pendientes
-    };
-    if (filtros.texto.trim()) payload.texto = filtros.texto.trim();
-    if (filtros.densidad_kg_m3) payload.densidad_kg_m3 = Number(filtros.densidad_kg_m3);
-    if (filtros.tipo_pieza) payload.tipo_pieza = filtros.tipo_pieza;
+function construirPayload() {
+  const payload = {
+    limit: filtros.limit,
+    offset: filtros.offset,
+    solo_pendientes: filtros.solo_pendientes
+  };
+  if (filtros.texto.trim()) payload.texto = filtros.texto.trim();
+  if (filtros.densidad_kg_m3) payload.densidad_kg_m3 = Number(filtros.densidad_kg_m3);
+  if (filtros.tipo_pieza) payload.tipo_pieza = filtros.tipo_pieza;
 
-    const seleccion = filtros.estadosErp.map((e) => String(e).toUpperCase());
-    const todos = ESTADOS_ERP.every((e) => seleccion.includes(e)) &&
-      Object.keys(estadosCounts.value).every((e) => seleccion.includes(e));
+  const seleccion = filtros.estadosErp.map((e) => String(e).toUpperCase());
+  const todos = ESTADOS_ERP.every((e) => seleccion.includes(e)) &&
+    Object.keys(estadosCounts.value).every((e) => seleccion.includes(e));
 
-    if (seleccion.length && !todos) payload.estados_erp = seleccion;
-
-    const data = await api.pedidos.list(payload);
-
-    if (!seleccion.length) {
-      lista.value = {
-        items: [],
-        total: 0,
-        limit: data.limit,
-        offset: data.offset,
-        resumen: {
-          ...data.resumen,
-          total: 0,
-          piezas_requeridas: 0,
-          piezas_producidas: 0,
-          saldo_pendiente: 0,
-          volumen_requerido_m3: 0
-        }
-      };
-    } else {
-      lista.value = data;
-    }
-  } catch (e) {
-    error.value = mensajeDeError(e);
-  } finally {
-    loading.value = false;
-  }
+  if (seleccion.length && !todos) payload.estados_erp = seleccion;
+  return payload;
 }
+
+function mapearRespuesta(data) {
+  const seleccion = filtros.estadosErp.map((e) => String(e).toUpperCase());
+  if (seleccion.length) return data;
+
+  return {
+    items: [],
+    total: 0,
+    limit: data.limit,
+    offset: data.offset,
+    resumen: {
+      ...data.resumen,
+      total: 0,
+      piezas_requeridas: 0,
+      piezas_producidas: 0,
+      saldo_pendiente: 0,
+      volumen_requerido_m3: 0
+    }
+  };
+}
+
+const consulta = useQuery({
+  key: () => ['pedidos.list', construirPayload()],
+  fetcher: async () => {
+    const data = await api.pedidos.list(construirPayload());
+    return mapearRespuesta(data);
+  },
+  maxAge: 120000
+});
+
+const lista = computed(() => consulta.data.value || {
+  items: [],
+  total: 0,
+  limit: filtros.limit,
+  offset: filtros.offset,
+  resumen: {}
+});
+
+const loading = computed(() => consulta.loading.value && !consulta.data.value);
+const refreshing = consulta.refreshing;
+const error = computed(() => (consulta.error.value ? mensajeDeError(consulta.error.value) : ''));
+const cargar = consulta.refrescar;
+
+useFiltrosUrl(
+  filtros,
+  {
+    texto: 'string',
+    densidad_kg_m3: 'string',
+    tipo_pieza: 'string',
+    solo_pendientes: 'bool',
+    offset: 'number'
+  },
+  {
+    defaults: {
+      texto: '',
+      densidad_kg_m3: '',
+      tipo_pieza: '',
+      solo_pendientes: true,
+      offset: 0
+    },
+    alCambiar: () => cargar()
+  }
+);
 
 onMounted(async () => {
   await catalogo.load().catch(() => {});
-  cargar();
 });
 
 function buscar() {
@@ -168,6 +201,7 @@ async function alCrear() {
   <AppShell>
     <PageHeader title="Pedidos pendientes" subtitle="Demanda importada del ERP y su avance de produccion">
       <template #actions>
+        <span v-if="refreshing" class="text-[11px] text-muted">Actualizando…</span>
         <AppButton variant="secondary" size="sm" :loading="loading" @click="cargar">
           <RefreshCw class="h-3.5 w-3.5" /> Actualizar
         </AppButton>
@@ -240,7 +274,7 @@ async function alCrear() {
       </div>
 
       <AppSpinner v-if="loading && !lista.items.length" :loading="true" />
-      <AppSpinner v-else-if="error" :error="error" @retry="cargar" />
+      <AppSpinner v-else-if="error && !lista.items.length" :error="error" @retry="cargar" />
       <EmptyState
         v-else-if="!lista.items.length"
         title="Sin pedidos"

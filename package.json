@@ -8,6 +8,8 @@
     "dev": "vite",
     "prebuild": "node scripts/check-env.mjs",
     "build": "vite build",
+    "check:cache": "node scripts/check-query-cache.mjs",
+    "check:invalidaciones": "node scripts/check-invalidaciones.mjs",
     "preview": "vite preview",
     "smoke": "node scripts/smoke-api.mjs",
     "e2e": "node scripts/e2e-smoke.mjs"

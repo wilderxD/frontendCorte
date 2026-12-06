@@ -10,6 +10,7 @@ import {
   isPersisted
 } from '../api/session';
 import { can } from '../utils/permisos';
+import { queryCache } from '../api/queryCache';
 
 let bootstrapPromise = null;
 
@@ -43,6 +44,7 @@ export const useAuthStore = defineStore('auth', {
       this.maquinas = Array.isArray(me.maquinas) ? me.maquinas : [];
       this.maquinaObligatoria = me.maquina_obligatoria !== false;
       this.mustChange = me.debe_cambiar_password === true;
+      queryCache.setScope(this.user?.id_usuario || 'anon');
     },
 
     async _applyLogin(data, persist) {
@@ -68,6 +70,8 @@ export const useAuthStore = defineStore('auth', {
             this.lastActivity = Date.now();
           } catch (e) {
             clearSession();
+            queryCache.limpiarTodo();
+            queryCache.setScope('anon');
             this.user = null;
             this.permisos = [];
           } finally {
@@ -102,6 +106,7 @@ export const useAuthStore = defineStore('auth', {
       try {
         await api.auth.cambiarPassword(actual, nueva);
         clearSession();
+        queryCache.limpiarTodo();
         this.user = null;
         this.permisos = [];
         this.mustChange = false;
@@ -127,6 +132,8 @@ export const useAuthStore = defineStore('auth', {
         /* la sesion local se limpia igual */
       }
       clearSession();
+      queryCache.limpiarTodo();
+      queryCache.setScope('anon');
       this.user = null;
       this.permisos = [];
       this.config = {};

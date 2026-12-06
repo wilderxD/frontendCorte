@@ -24,6 +24,7 @@ import AppButton from '../components/ui/AppButton.vue';
 import BloqueFormModal from '../components/ui/BloqueFormModal.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import AppSpinner from '../components/ui/AppSpinner.vue';
+import FreshnessChip from '../components/ui/FreshnessChip.vue';
 import { api } from '../api/actions';
 import { mensajeDeError } from '../api/errors';
 import { useAuthStore } from '../stores/auth';
@@ -31,17 +32,14 @@ import { useCatalogoStore } from '../stores/catalogo';
 import { useUiStore } from '../stores/ui';
 import { dimensiones, fecha, fechaHora, kg, m3, m3Num, pct, unidades } from '../utils/format';
 import { downloadCsv } from '../utils/csv';
+import { useQuery } from '../composables/useQuery';
+import { useAutoRefresh } from '../composables/useAutoRefresh';
 
 const auth = useAuthStore();
 const catalogo = useCatalogoStore();
 const ui = useUiStore();
 const router = useRouter();
 
-const dash = ref(null);
-const lista = ref({ items: [], total: 0, resumen: {} });
-const loading = ref(true);
-const loadingLista = ref(false);
-const errorLista = ref('');
 const modalBloque = ref(false);
 
 const filtros = reactive({
@@ -54,6 +52,45 @@ const filtros = reactive({
 });
 
 let searchTimer = null;
+
+function construirPayload() {
+  const payload = {
+    limit: filtros.limit,
+    offset: filtros.offset,
+    con_restante: filtros.con_restante
+  };
+  if (filtros.estado) payload.estado = filtros.estado;
+  if (filtros.densidad_kg_m3) payload.densidad_kg_m3 = Number(filtros.densidad_kg_m3);
+  if (filtros.texto.trim()) payload.texto = filtros.texto.trim();
+  return payload;
+}
+
+const consultaDash = useQuery({
+  key: ['dashboard.get', { dias: 7 }],
+  fetcher: () => api.dashboard.get({ dias: 7 }),
+  maxAge: 60000
+});
+
+const consultaLista = useQuery({
+  key: () => ['bloques.list', construirPayload()],
+  fetcher: () => api.bloques.list(construirPayload()),
+  maxAge: 60000
+});
+
+const dash = consultaDash.data;
+const lista = computed(() => consultaLista.data.value || { items: [], total: 0, resumen: {} });
+const loading = consultaDash.loading;
+const loadingLista = consultaLista.loading;
+const refreshing = computed(() => (
+  consultaDash.refreshing.value || consultaLista.refreshing.value
+));
+const actualizadoEn = computed(() => Math.max(
+  consultaDash.actualizadoEn.value || 0,
+  consultaLista.actualizadoEn.value || 0
+));
+const errorLista = computed(() => (
+  consultaLista.error.value ? mensajeDeError(consultaLista.error.value) : ''
+));
 
 const estados = computed(() => catalogo.estadosBloque.filter((e) => e !== 'Anulado'));
 
@@ -80,43 +117,27 @@ const demanda = computed(() => {
 const alertas = computed(() => dash.value?.alertas || {});
 const ultimaImport = computed(() => dash.value?.importaciones?.ultima || null);
 
-async function cargarDashboard(silencioso = false) {
-  if (!silencioso) loading.value = true;
-  try {
-    dash.value = await api.dashboard.get({ dias: 7 });
-  } catch (e) {
-    ui.error(mensajeDeError(e));
-  } finally {
-    loading.value = false;
-  }
+async function cargarDashboard() {
+  await consultaDash.refrescar();
 }
 
 async function cargarLista() {
-  loadingLista.value = true;
-  errorLista.value = '';
-  try {
-    const payload = {
-      limit: filtros.limit,
-      offset: filtros.offset,
-      con_restante: filtros.con_restante
-    };
-    if (filtros.estado) payload.estado = filtros.estado;
-    if (filtros.densidad_kg_m3) payload.densidad_kg_m3 = Number(filtros.densidad_kg_m3);
-    if (filtros.texto.trim()) payload.texto = filtros.texto.trim();
-    lista.value = await api.bloques.list(payload);
-  } catch (e) {
-    errorLista.value = mensajeDeError(e);
-  } finally {
-    loadingLista.value = false;
-  }
+  await consultaLista.refrescar();
 }
 
-async function cargar(silencioso = false) {
-  await Promise.all([cargarDashboard(silencioso), cargarLista()]);
+async function cargar() {
+  await Promise.all([cargarDashboard(), cargarLista()]);
 }
 
 onMounted(async () => {
-  await Promise.all([catalogo.load().catch(() => {}), cargar()]);
+  await catalogo.load().catch(() => {});
+});
+
+useAutoRefresh({
+  areas: ['bloques', 'pedidos', 'ordenes', 'mermas'],
+  cada: 30000,
+  alCambiar: () => cargar(),
+  pausar: () => modalBloque.value
 });
 
 function setEstado(e) {
@@ -179,6 +200,7 @@ function exportar() {
   <AppShell>
     <PageHeader title="Panel de control e inventario" subtitle="Estado volumetrico de bloques, tacos y pedidos">
       <template #actions>
+        <FreshnessChip :ts="actualizadoEn" :refreshing="refreshing" />
         <AppButton variant="secondary" size="sm" :loading="loading" @click="cargar()">
           <RefreshCw class="h-3.5 w-3.5" /> Actualizar
         </AppButton>
@@ -342,7 +364,7 @@ function exportar() {
           </div>
 
           <AppSpinner v-if="loadingLista && !lista.items.length" :loading="true" />
-          <AppSpinner v-else-if="errorLista" :error="errorLista" @retry="cargarLista" />
+          <AppSpinner v-else-if="errorLista && !lista.items.length" :error="errorLista" @retry="cargarLista" />
           <EmptyState
             v-else-if="!lista.items.length"
             title="Sin bloques con esos filtros"

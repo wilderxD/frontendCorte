@@ -167,6 +167,77 @@ try {
   await page.screenshot({ path: path.join(__dirname, '..', 'e2e-dashboard.png'), fullPage: true });
   step('dashboard renderizado');
 
+  // 3b. Cache: volver a una vista ya visitada no debe esperar al backend.
+  let retrasarDashboard = true;
+  await page.route(`${base}/exec`, async (route) => {
+    let action = '';
+    try {
+      action = JSON.parse(route.request().postData() || '{}').action || '';
+    } catch (e) {
+      action = '';
+    }
+    if (action === 'dashboard.get' && retrasarDashboard) {
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+    await route.continue();
+  });
+  await page.goto(`${base}/tacos`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('text=Volumen libre', { timeout: 1500 });
+  const cacheadas = await page.evaluate(() => (
+    Object.keys(sessionStorage).filter((k) => k.startsWith('ec.qc.')).length
+  ));
+  assert.ok(cacheadas > 0, 'Debe haber consultas persistidas en sessionStorage');
+  retrasarDashboard = false;
+  step('cache: la vista ya visitada pinta sin esperar al backend');
+
+  // 3c. Auto-refresh: una revision distinta dispara el refetch sin recargar.
+  let revCalls = 0;
+  let dashCalls = 0;
+  let fakeRevision = true;
+  await page.route(`${base}/exec`, async (route) => {
+    let body = {};
+    try {
+      body = JSON.parse(route.request().postData() || '{}');
+    } catch (e) {
+      body = {};
+    }
+
+    if (body.action === 'sistema.revision') {
+      revCalls += 1;
+      if (fakeRevision && revCalls >= 2) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            data: { revision: 'fake-' + revCalls, areas: {}, cache: false, ts: new Date().toISOString() },
+            error: null,
+            meta: { requestId: 'req_fake', ms: 1 }
+          })
+        });
+        return;
+      }
+    }
+
+    if (body.action === 'dashboard.get') dashCalls += 1;
+    await route.continue();
+  });
+
+  await page.evaluate(() => localStorage.setItem('ec.autoRefreshMs', '600'));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('text=Volumen libre', { timeout: 15000 });
+
+  const limite = Date.now() + 8000;
+  while (dashCalls < 2 && Date.now() < limite) {
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.ok(revCalls >= 2, `El sondeo debe repetirse (revCalls=${revCalls})`);
+  assert.ok(dashCalls >= 2, `Debe refetch tras la revision (dashCalls=${dashCalls})`);
+  fakeRevision = false;
+  await page.evaluate(() => localStorage.removeItem('ec.autoRefreshMs'));
+  step('auto-refresh: la revision dispara el refetch sin recargar');
+
   // 4. Alta de bloque desde el modal
   await page.click('button:has-text("Bloques de espuma")');
   await page.waitForURL('**/bloques');
@@ -333,6 +404,17 @@ try {
   await page.waitForSelector('text=Conciliacion volumetrica');
   await page.screenshot({ path: path.join(__dirname, '..', 'e2e-balance.png'), fullPage: true });
   step('balance global y detalle');
+
+  // 6b. Filtros persistentes en la URL.
+  await page.goto(`${base}/tacos`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('text=Inventario de tacos', { timeout: 15000 });
+  await page.locator('button.chip:has-text("Disponible")').first().click();
+  await page.waitForFunction(() => location.search.includes('estado=Disponible'), null, { timeout: 5000 });
+  await page.reload({ waitUntil: 'networkidle' });
+  const chipActivo = await page.locator('button.chip:has-text("Disponible")').first().getAttribute('class');
+  assert.ok(chipActivo.includes('bg-navy'), 'El filtro debe restaurarse desde la URL');
+  await page.locator('button.chip:has-text("Todos")').first().click();
+  step('filtros: se restauran desde la URL tras recargar');
 
   // 7. Terminal sin cola
   await page.goto(`${base}/terminal`, { waitUntil: 'networkidle' });
