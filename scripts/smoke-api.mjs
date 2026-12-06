@@ -237,6 +237,11 @@ try {
   assert.equal(porFecha.total, 1);
   ok('pedidos.list numero + fecha', `${pedido.pedido_serie}-${pedido.pedido_numero}`);
 
+  const planPedido = await api.pedidos.plan(pedido.id_linea);
+  assert.ok(planPedido.tacos_disponibles >= 1, 'debe haber tacos compatibles');
+  assert.ok(planPedido.tacos_necesarios >= 1);
+  ok('pedidos.plan', `${planPedido.tacos_necesarios} tacos / ${planPedido.bloques} bloque(s)`);
+
   // 7. Sugerencias y plan
   const sug = await api.sugerencias.precorte({ id_bloque: idBloque });
   assert.ok(Array.isArray(sug.cortes_m));

@@ -43,12 +43,12 @@ function presentes() {
   return CLAVES.filter((accion) => queryCache.get(accion, { demo: accion }) !== null);
 }
 
-// 1. Reportar una orden invalida ordenes/tacos/pedidos/bloques/balance/dashboard.
+// 1. Reportar una orden invalida ordenes/tacos/pedidos/bloques/balance/dashboard/mermas.
 sembrar();
 assert.equal(invalidarTrasAccion('ordenes.reportar'), true);
 assert.deepEqual(
   presentes().sort(),
-  ['admin.usuarios.list', 'config.get', 'maquinas.list', 'mermas.list', 'precorte.list', 'rendimientos.list']
+  ['admin.usuarios.list', 'config.get', 'maquinas.list', 'precorte.list', 'rendimientos.list']
 );
 
 // 2. Config solo invalida config.

@@ -21,6 +21,8 @@ import EstadoBadge from '../components/ui/EstadoBadge.vue';
 import AppButton from '../components/ui/AppButton.vue';
 import ConfirmDialog from '../components/ui/ConfirmDialog.vue';
 import AsignarOrdenModal from '../components/ui/AsignarOrdenModal.vue';
+import CorteLoteModal from '../components/ui/CorteLoteModal.vue';
+import PlanProduccionModal from '../components/ui/PlanProduccionModal.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import AppSpinner from '../components/ui/AppSpinner.vue';
 import { api } from '../api/actions';
@@ -192,8 +194,31 @@ watch(cortes, () => {
   if (mode.value === 'manual') schedulePreview();
 }, { deep: true });
 
-function agregarCorte(valor = 1) {
-  cortes.value.push(Number(valor) || 1);
+const corteLote = reactive({ open: false });
+const planLote = reactive({ open: false });
+
+const disponibleCorte = computed(() => {
+  const p = plan.value;
+  if (p && p.disponible_util_m !== undefined) {
+    return Math.max(0, Number(p.disponible_util_m) - Number(p.largo_asignado_m || 0));
+  }
+  const sugerido = sugerencia.value?.precorte;
+  if (sugerido && sugerido.largo_disponible_m !== undefined) {
+    return Math.max(0, Number(sugerido.largo_disponible_m));
+  }
+  return Math.max(0, Number(bloque.value?.largo_restante_m || 0));
+});
+
+function abrirCorteLote() {
+  corteLote.open = true;
+}
+
+function confirmarCorteLote({ espesor_m, cantidad }) {
+  const valor = Number(espesor_m) || 1;
+  const n = Math.max(1, Math.floor(Number(cantidad) || 1));
+  for (let i = 0; i < n; i++) cortes.value.push(valor);
+  corteLote.open = false;
+  mode.value = 'manual';
 }
 
 function quitarCorte(i) {
@@ -256,6 +281,19 @@ async function guardar(silencioso = false) {
   } finally {
     busy.value = false;
   }
+}
+
+async function alCrearLotePlan(data) {
+  const creadas = data?.creadas?.length || 0;
+  const exceso = Number(data?.exceso_total || 0);
+  ui.success(
+    exceso > 0
+      ? `${creadas} ordenes creadas. Exceso sobre el saldo: ${exceso} unidades.`
+      : `${creadas} ordenes creadas.`
+  );
+  planLote.open = false;
+  tacosGenerados.value = [];
+  await cargar();
 }
 
 async function confirmarPrecorte() {
@@ -531,7 +569,7 @@ async function anularBorrador() {
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
               <h3 class="section-title text-base">Secuencia de cortes</h3>
               <div class="flex gap-1">
-                <AppButton variant="secondary" size="sm" @click="agregarCorte(1)">
+                <AppButton variant="secondary" size="sm" @click="abrirCorteLote">
                   <Plus class="h-3.5 w-3.5" /> Agregar corte
                 </AppButton>
                 <AppButton variant="secondary" size="sm" :loading="busy" @click="guardar()">
@@ -601,6 +639,15 @@ async function anularBorrador() {
             <div class="flex items-center gap-2 border-b border-line px-3 py-2">
               <Layers class="h-4 w-4 text-emerald-600" />
               <h3 class="section-title text-base">Tacos generados</h3>
+              <AppButton
+                v-if="auth.can('ordenes.crear')"
+                variant="primary"
+                size="sm"
+                class="ml-2"
+                @click="planLote.open = true"
+              >
+                <Wand2 class="h-3.5 w-3.5" /> Asignar plan
+              </AppButton>
               <span class="ml-auto text-[11px] text-muted">{{ tacosGenerados.length }} tacos</span>
             </div>
             <div class="grid gap-2 p-3 sm:grid-cols-2">
@@ -704,5 +751,22 @@ async function anularBorrador() {
         @created="alCrearOrden"
       />
     </template>
+    <CorteLoteModal
+      :open="corteLote.open"
+      :disponible-m="disponibleCorte"
+      :espesor-sugerido="1"
+      accion="Agregar"
+      @close="corteLote.open = false"
+      @confirm="confirmarCorteLote"
+    />
+
+    <PlanProduccionModal
+      :open="planLote.open"
+      :pedidos="pedidos"
+      :taco-ids="tacosGenerados.map((t) => t.id_taco)"
+      titulo="Asignar tacos generados"
+      @close="planLote.open = false"
+      @created="alCrearLotePlan"
+    />
   </AppShell>
 </template>

@@ -320,6 +320,16 @@ try {
   await dialogoHistorial.getByRole('button', { name: 'Cerrar', exact: true }).last().click();
   step('pedidos: modal de fechas de corte');
 
+  // 5c. Plan de produccion por pedido
+  await page.goto(`${base}/pedidos`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('button:has-text("Planificar")', { timeout: 15000 });
+  await page.locator('button:has-text("Planificar")').first().click();
+  await page.waitForSelector('text=Saldo objetivo', { timeout: 15000 });
+  await page.waitForSelector('text=Tacos / bloques', { timeout: 15000 });
+  const modalPlan = page.locator('.fixed.inset-0.z-50').last();
+  await modalPlan.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  step('plan de produccion: modal de cobertura');
+
   // 5c. Administracion de usuarios y configuracion
   await page.goto(`${base}/admin`, { waitUntil: 'networkidle' });
   await page.waitForSelector('text=Administracion');
@@ -407,7 +417,39 @@ try {
   await page.screenshot({ path: path.join(__dirname, '..', 'e2e-balance.png'), fullPage: true });
   step('balance global y detalle');
 
-  // 6b. Filtros persistentes en la URL.
+  // 6b. Merma global y vista previa de cierre
+  await page.goto(`${base}/balance`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('text=Volumen auditado');
+  await page.click('button:has-text("Merma global")');
+  await page.waitForSelector('text=Aportes de merma pesada', { timeout: 15000 });
+  await page.fill('input[placeholder="60.000"]', '25');
+  await page.click('button:has-text("Registrar")');
+  await page.waitForSelector('text=Aporte de 25', { timeout: 15000 });
+  const modalGlobal = page.locator('.fixed.inset-0.z-50').last();
+  await modalGlobal.getByRole('button', { name: 'Cerrar', exact: true }).last().click();
+  await modalGlobal.waitFor({ state: 'hidden' });
+
+  await page.goto(`${base}/bloques`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('text=Bloques de espuma');
+  await page.locator('button:has-text("Ver")').first().click();
+  await page.waitForSelector('button:has-text("Cerrar bloque")', { timeout: 15000 });
+  await page.click('button:has-text("Cerrar bloque")');
+  await page.waitForSelector('text=Vista previa de sobrante', { timeout: 15000 });
+  await page.waitForSelector('text=Sobrante', { timeout: 15000 });
+  const modalCierre = page.locator('.fixed.inset-0.z-50').last();
+  await modalCierre.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  step('merma global y vista previa de cierre');
+
+  // 6b2. Corte en lote con validacion de largo
+  await page.click('button:has-text("Taco manual")');
+  await page.waitForSelector('text=Agregar cortes', { timeout: 15000 });
+  await page.fill('#corte-cantidad', '999');
+  await page.waitForSelector('text=Excede en', { timeout: 5000 });
+  const modalCorte = page.locator('.fixed.inset-0.z-50').last();
+  await modalCorte.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  step('cortes en lote: modal, cantidad y bloqueo por exceso');
+
+  // 6c. Filtros persistentes en la URL.
   await page.goto(`${base}/tacos`, { waitUntil: 'networkidle' });
   await page.waitForSelector('text=Inventario de tacos', { timeout: 15000 });
   await page.locator('button.chip:has-text("Disponible")').first().click();
@@ -461,7 +503,10 @@ try {
   await page.screenshot({ path: path.join(__dirname, '..', 'e2e-precorte.png'), fullPage: false });
   step('precorte: sugerencia aplicada y confirmada');
 
-  const botonAsignarTaco = page.locator('section:has-text("Tacos generados") button:has-text("Asignar")').first();
+  const botonAsignarTaco = page
+    .locator('section:has-text("Tacos generados")')
+    .getByRole('button', { name: 'Asignar', exact: true })
+    .first();
   await botonAsignarTaco.click();
   await page.waitForSelector('text=Elige la linea de pedido', { timeout: 15000 });
   const dialogoAsignar = page.locator('.fixed.inset-0.z-50').last();

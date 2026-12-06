@@ -70,16 +70,22 @@ async function cargarOpciones() {
     const densidad = Number(props.densidad) || undefined;
 
     if (modo.value === 'taco') {
-      const [pedidoData, tacosData] = await Promise.all([
+      const [pedidoData, tacosData, planData] = await Promise.all([
         api.pedidos.get(props.idLinea),
-        api.tacos.list({ estado: 'Disponible', densidad_kg_m3: densidad, limit: 200 })
+        api.tacos.list({ estado: 'Disponible', densidad_kg_m3: densidad, limit: 200 }),
+        api.pedidos.plan(props.idLinea).catch(() => null)
       ]);
+      const rindePorTaco = {};
+      (planData?.asignaciones || []).forEach((a) => {
+        rindePorTaco[String(a.id_taco)] = Number(a.rinde) || 0;
+      });
       pieza.value = pedidoData.pedido;
       opciones.value = (tacosData.items || [])
         .filter((t) => cabeEnTaco(pedidoData.pedido.largo_m, pedidoData.pedido.ancho_m, t))
         .map((t) => ({
           ...t,
-          _busqueda: `${t.codigo_visible} ${t.codigo_lote} ${t.id_taco}`
+          _rinde: rindePorTaco[String(t.id_taco)] || 0,
+          _busqueda: `${t.codigo_visible} ${t.codigo_lote} ${t.id_taco} ${rindePorTaco[String(t.id_taco)] || ''}`
         }));
     } else if (modo.value === 'pedido') {
       const [tacoData, pedidosData] = await Promise.all([
@@ -181,7 +187,10 @@ async function confirmar() {
           <template v-if="modo === 'taco'">
             <div class="min-w-0 flex-1">
               <p class="font-mono text-sm font-semibold text-ink">{{ op.codigo_visible }}</p>
-              <p class="text-[11px] text-muted">{{ op.codigo_lote }} · {{ op.largo_taco_m.toFixed(2) }} × {{ op.ancho_taco_m.toFixed(2) }} × {{ op.alto_taco_m.toFixed(2) }} m</p>
+              <p class="text-[11px] text-muted">
+                {{ op.codigo_lote }} · {{ op.largo_taco_m.toFixed(2) }} × {{ op.ancho_taco_m.toFixed(2) }} × {{ op.alto_taco_m.toFixed(2) }} m
+                <span v-if="op._rinde" class="font-semibold text-emerald-700"> · rinde {{ op._rinde }}</span>
+              </p>
             </div>
             <div class="text-right">
               <p class="num text-xs font-semibold">{{ m3(op.volumen_m3) }}</p>

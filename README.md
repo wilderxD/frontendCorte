@@ -68,7 +68,7 @@ Luego apunta `VITE_API_URL` al Worker.
 | `npm run dev` | Vite en desarrollo |
 | `npm run build` | Build de producción en `dist/` |
 | `npm run preview` | Sirve el build localmente |
-| `npm run smoke` | Prueba el cliente API contra el backend simulado (24 endpoints) |
+| `npm run smoke` | Prueba el cliente API contra el backend simulado (25 endpoints) |
 | `npm run e2e` | E2E con Chrome del sistema; requiere `npm run build` antes |
 | `npm run check:cache` | Verifica la caché de consultas sin navegador |
 | `npm run check:invalidaciones` | Verifica el mapa de invalidación tras mutaciones |
@@ -84,7 +84,10 @@ confirmación → asignación a un pedido real, terminal completa (iniciar, repo
 pesar merma), validación y cierre desde `/por-entregar`, historial de cortes por
 día/operador/máquina, vista `/mis-cortes` del operario, RBAC y navegación móvil.
 También comprueba que una vista cacheada pinta sin esperar al backend, que una
-revisión distinta dispara un refetch y que los filtros se restauran desde la URL.
+revisión distinta dispara un refetch, que los filtros se restauran desde la URL,
+que se registra un aporte de merma global, que el modal de cierre muestra la
+vista previa de sobrante y saldo, que el modal de cortes bloquea una cantidad
+que excede el largo disponible y que el plan de producción abre con su cobertura.
 
 ## Estructura
 
@@ -122,13 +125,13 @@ web/
 | Inventario de tacos | `/tacos` | `tacos.list/get/actualizar/liquidar/descartar` |
 | Terminal de planta | `/terminal` | `ordenes.cola/get/iniciar/reportar/cerrar`, `mermas.crear`, `maquinas.list` |
 | Sierra | `/sierra/:idOrden` | `ordenes.get/iniciar/reportar/cerrar`, `tacos.list`, `maquinas.list` |
-| Pedidos | `/pedidos` | `pedidos.list/get/sincronizar`, `ordenes.list/proyectar/crear` |
+| Pedidos | `/pedidos` | `pedidos.list/get/plan/sincronizar`, `ordenes.list/proyectar/crear/crearLote` |
 | Por entregar | `/por-entregar` | `ordenes.list`, `ordenes.cerrar` |
 | Historial de cortes | `/historial` | `ordenes.list`, `mermas.list`, `maquinas.list` |
 | Mis cortes | `/mis-cortes` | `ordenes.list` (scope forzado), `ordenes.cola`, `mermas.list` |
 | Importar | `/importar` | `pedidos.importar`, `importaciones.list/get` |
-| Balance global | `/balance` | `balance.get` |
-| Balance de bloque | `/balance/:id` | `mermas.conciliacion/list/anular`, `mermas.crear`, `balance.cerrar` |
+| Balance global | `/balance` | `balance.get`, `mermas.global.list/crear/anular` |
+| Balance de bloque | `/balance/:id` | `mermas.conciliacion/list/anular`, `mermas.crear`, `bloques.cierrePreview`, `balance.cerrar` |
 | Rendimientos | `/rendimientos` | `rendimientos.list/crear/desactivar` |
 | Administracion | `/admin` | `admin.usuarios.*`, `admin.maquinas.*`, `config.get/set` |
 | Mi cuenta | `/perfil` | `auth.me/logout/cambiarPassword` |
@@ -296,6 +299,8 @@ VITE_API_URL=https://script.google.com/macros/s/.../exec npm run build
 - La merma del historial se muestra solo de forma global por período, no por pedido.
 - El cierre automático deja abierto un bloque si algún taco `Cortado` conserva 5 % o
   más de sobrante; en ese caso el jefe debe cerrarlo manualmente.
+- La merma global solo se asigna antes de cerrar: un bloque `Procesado` no admite
+  ajustes posteriores. Cada aporte mantiene saldo para bloques futuros.
 - El rendimiento empírico se usa aunque tenga una sola muestra; todavía no hay un
   mínimo configurable de muestras.
 - La cola `/por-entregar` carga hasta 200 órdenes reportadas por consulta.
