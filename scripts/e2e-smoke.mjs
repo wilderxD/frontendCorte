@@ -311,6 +311,8 @@ try {
 
   await page.fill('input[placeholder^="Buscar pedido"]', '9901');
   await page.waitForSelector('text=SHEET-E2E', { timeout: 15000 });
+  await page.waitForSelector('text=9-9901', { timeout: 15000 });
+  await page.waitForSelector('text=01/06/2026', { timeout: 15000 });
   const filaSync = page.locator('tr', { hasText: 'SHEET-E2E' });
   await filaSync.locator('button[title="Fechas de corte"]').click();
   await page.waitForSelector('text=Sin cortes registrados', { timeout: 15000 });

@@ -7,7 +7,7 @@ import EmptyState from '../ui/EmptyState.vue';
 import EstadoBadge from '../ui/EstadoBadge.vue';
 import { api } from '../../api/actions';
 import { mensajeDeError } from '../../api/errors';
-import { fechaHora, medidaPieza, unidades } from '../../utils/format';
+import { fecha, fechaHora, medidaPieza, numeroPedido, unidades } from '../../utils/format';
 
 const props = defineProps({
   open: Boolean,
@@ -52,8 +52,8 @@ watch(
 <template>
   <AppModal
     :open="open"
-    :title="`Fechas de corte · ${pedido?.id_pedido || idLinea}`"
-    :subtitle="pedido?.cliente || 'Historial de produccion del pedido'"
+    :title="`Fechas de corte · ${numeroPedido(pedido) || idLinea}`"
+    :subtitle="pedido ? `${pedido.cliente || ''} · pedido ${fecha(pedido.pedido_fecha)}` : 'Historial de produccion del pedido'"
     size="md"
     @close="emit('close')"
   >

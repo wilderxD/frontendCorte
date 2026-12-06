@@ -227,7 +227,15 @@ try {
   assert.equal(pedidos.total, 1);
   const pedido = pedidos.items[0];
   assert.equal(pedido.saldo_pendiente, 100);
-  ok('pedidos.list', pedido.id_pedido);
+  assert.equal(pedido.pedido_serie, '4');
+  assert.equal(pedido.pedido_numero, 7001);
+  assert.ok(String(pedido.pedido_fecha).startsWith('2026-06-01'), pedido.pedido_fecha);
+
+  const porNumero = await api.pedidos.list({ texto: '4-7001', solo_pendientes: true });
+  assert.equal(porNumero.total, 1);
+  const porFecha = await api.pedidos.list({ texto: '2026-06-01', solo_pendientes: true });
+  assert.equal(porFecha.total, 1);
+  ok('pedidos.list numero + fecha', `${pedido.pedido_serie}-${pedido.pedido_numero}`);
 
   // 7. Sugerencias y plan
   const sug = await api.sugerencias.precorte({ id_bloque: idBloque });

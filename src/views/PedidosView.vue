@@ -19,7 +19,7 @@ import { api } from '../api/actions';
 import { mensajeDeError } from '../api/errors';
 import { useAuthStore } from '../stores/auth';
 import { useCatalogoStore } from '../stores/catalogo';
-import { fecha, medidaPieza, m3Num, unidades } from '../utils/format';
+import { fecha, medidaPieza, m3Num, numeroPedido, unidades } from '../utils/format';
 import { useQuery } from '../composables/useQuery';
 import { useFiltrosUrl } from '../composables/useFiltrosUrl';
 
@@ -301,9 +301,13 @@ async function alCrear() {
           <tbody>
             <tr v-for="p in lista.items" :key="p.id_linea" class="row-hover">
               <td class="td">
-                <p class="font-mono text-xs font-semibold text-ink">{{ p.id_pedido }}</p>
+                <p class="font-mono text-xs font-semibold text-ink" :title="p.id_pedido">{{ numeroPedido(p) }}</p>
                 <p class="truncate text-[11px] text-ink-soft">{{ p.cliente }}</p>
-                <p class="text-[10px] text-muted">{{ fecha(p.fecha_entrega) }} <span v-if="p.dias_atraso > 0" class="font-semibold text-bad">· +{{ p.dias_atraso }} d</span></p>
+                <p class="text-[10px] text-muted">Pedido: {{ fecha(p.pedido_fecha) }}</p>
+                <p class="text-[10px] text-muted">
+                  Entrega: {{ fecha(p.fecha_entrega) }}
+                  <span v-if="p.dias_atraso > 0" class="font-semibold text-bad">· +{{ p.dias_atraso }} d</span>
+                </p>
               </td>
               <td class="td max-w-[260px]">
                 <p class="truncate text-xs text-ink-soft">{{ p.nombre }}</p>

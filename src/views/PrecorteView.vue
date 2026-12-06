@@ -27,7 +27,7 @@ import { api } from '../api/actions';
 import { mensajeDeError } from '../api/errors';
 import { useAuthStore } from '../stores/auth';
 import { useUiStore } from '../stores/ui';
-import { medidaPieza, m3, unidades, uuid } from '../utils/format';
+import { fecha, medidaPieza, m3, numeroPedido, unidades, uuid } from '../utils/format';
 
 const route = useRoute();
 const router = useRouter();
@@ -638,7 +638,7 @@ async function anularBorrador() {
                 </div>
                 <div class="mt-1 flex items-center justify-between text-[10px] text-muted">
                   <span class="num">{{ medidaPieza(p.largo_m, p.ancho_m, p.espesor_m) }}</span>
-                  <span class="font-mono">{{ p.id_pedido }}</span>
+                  <span class="font-mono">{{ numeroPedido(p) }} · {{ fecha(p.pedido_fecha) }}</span>
                 </div>
                 <div class="mt-2 flex items-center justify-between gap-2">
                   <div class="min-w-0 flex-1">

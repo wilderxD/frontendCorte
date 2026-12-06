@@ -4,7 +4,7 @@ import { AlertTriangle, CheckCircle2, Minus, Play, Plus } from 'lucide-vue-next'
 import EstadoBadge from './EstadoBadge.vue';
 import DensidadChip from './DensidadChip.vue';
 import AppButton from './AppButton.vue';
-import { medidaPieza, m3, unidades } from '../../utils/format';
+import { fecha, medidaPieza, m3, numeroPedido, unidades } from '../../utils/format';
 
 const props = defineProps({
   orden: { type: Object, required: true },
@@ -87,7 +87,7 @@ function reportar() {
         <p class="truncate text-[11px] text-muted">{{ orden.pedido?.nombre || '' }}</p>
         <p class="mt-1 num text-[11px] text-ink-soft">{{ medidaPieza(orden.largo_pieza_m, orden.ancho_pieza_m, orden.espesor_m) }}</p>
         <p class="text-[10px] text-muted">
-          {{ orden.id_pedido }} · saldo {{ unidades(orden.pedido?.saldo_pendiente) }}
+          {{ numeroPedido(orden.pedido) || orden.id_pedido }} · {{ fecha(orden.pedido?.pedido_fecha) }} · saldo {{ unidades(orden.pedido?.saldo_pendiente) }}
         </p>
       </div>
     </div>

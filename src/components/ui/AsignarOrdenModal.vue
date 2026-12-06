@@ -7,7 +7,7 @@ import DensidadChip from './DensidadChip.vue';
 import { api } from '../../api/actions';
 import { mensajeDeError } from '../../api/errors';
 import { useUiStore } from '../../stores/ui';
-import { medidaPieza, m3, unidades, uuid } from '../../utils/format';
+import { fecha, medidaPieza, m3, numeroPedido, unidades, uuid } from '../../utils/format';
 
 const props = defineProps({
   open: Boolean,
@@ -91,7 +91,7 @@ async function cargarOpciones() {
         .filter((p) => cabeEnTaco(p.largo_m, p.ancho_m, tacoData.taco))
         .map((p) => ({
           ...p,
-          _busqueda: `${p.id_pedido} ${p.cliente} ${p.nombre} ${p.codigo}`
+          _busqueda: `${numeroPedido(p)} ${fecha(p.pedido_fecha)} ${p.id_pedido} ${p.cliente} ${p.nombre} ${p.codigo}`
         }));
     } else {
       opciones.value = [];
@@ -192,7 +192,7 @@ async function confirmar() {
             <div class="min-w-0 flex-1">
               <p class="truncate text-sm font-semibold text-ink">{{ op.cliente }}</p>
               <p class="truncate text-[11px] text-muted">{{ op.nombre }}</p>
-              <p class="mt-0.5 font-mono text-[10px] text-muted">{{ op.id_pedido }} · {{ op.codigo }}</p>
+              <p class="mt-0.5 font-mono text-[10px] text-muted">{{ numeroPedido(op) }} · {{ fecha(op.pedido_fecha) }} · {{ op.codigo }}</p>
             </div>
             <div class="shrink-0 text-right">
               <p class="num text-sm font-semibold text-ink">{{ unidades(op.saldo_pendiente) }}</p>
@@ -217,7 +217,7 @@ async function confirmar() {
           <p class="text-[10px] font-semibold uppercase tracking-wide text-muted">Pedido</p>
           <p class="mt-1 truncate text-sm font-semibold text-ink">{{ proyeccion.pedido.cliente }}</p>
           <p class="truncate text-[11px] text-muted">{{ proyeccion.pedido.nombre }}</p>
-          <p class="mt-1 font-mono text-[10px] text-muted">{{ proyeccion.pedido.id_pedido }} · saldo {{ unidades(proyeccion.pedido.saldo_pendiente) }}</p>
+          <p class="mt-1 font-mono text-[10px] text-muted">{{ numeroPedido(proyeccion.pedido) }} · {{ fecha(proyeccion.pedido.pedido_fecha) }} · saldo {{ unidades(proyeccion.pedido.saldo_pendiente) }}</p>
         </div>
       </div>
 

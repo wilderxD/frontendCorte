@@ -11,7 +11,7 @@ import DensidadChip from '../components/ui/DensidadChip.vue';
 import { api } from '../api/actions';
 import { mensajeDeError } from '../api/errors';
 import { useAuthStore } from '../stores/auth';
-import { fecha, hora, kg, m3, m3Num, medidaPieza, unidades } from '../utils/format';
+import { fecha, hora, kg, m3, m3Num, medidaPieza, numeroPedido, unidades } from '../utils/format';
 import { useQuery } from '../composables/useQuery';
 import { useAutoRefresh } from '../composables/useAutoRefresh';
 import { useFiltrosUrl } from '../composables/useFiltrosUrl';
@@ -283,8 +283,9 @@ function rango(tipo) {
               <tr v-for="o in g.items" :key="o.id_orden" class="row-hover">
                 <td class="td num text-[11px] text-muted">{{ hora(o.fecha_reporte) }}</td>
                 <td class="td">
-                  <p class="font-mono text-xs font-semibold text-ink">{{ o.id_pedido }}</p>
+                  <p class="font-mono text-xs font-semibold text-ink">{{ numeroPedido(o.pedido) || o.id_pedido }}</p>
                   <p class="truncate text-[11px] text-ink-soft">{{ o.pedido?.cliente || '—' }}</p>
+                  <p class="num text-[10px] text-muted">{{ fecha(o.pedido?.pedido_fecha) }}</p>
                 </td>
                 <td class="td num text-[11px] text-ink-soft">
                   {{ medidaPieza(o.largo_pieza_m, o.ancho_pieza_m, o.espesor_m) }}

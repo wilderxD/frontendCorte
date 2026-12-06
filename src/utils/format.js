@@ -59,6 +59,20 @@ export function fecha(value) {
   return new Intl.DateTimeFormat('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(d);
 }
 
+/**
+ * Numero visible del pedido: serie-numero (ej. 9-9901).
+ * Mantiene id_pedido como clave interna y como fallback.
+ */
+export function numeroPedido(pedido) {
+  if (!pedido) return '';
+  const serie = String(pedido.pedido_serie ?? '').trim();
+  const numero = Number(pedido.pedido_numero);
+  const valido = Number.isFinite(numero) && numero > 0;
+  if (serie && valido) return `${serie}-${numero}`;
+  if (valido) return String(numero);
+  return String(pedido.id_pedido || '');
+}
+
 export function fechaHora(value) {
   if (!value) return '—';
   const d = new Date(value);

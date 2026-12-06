@@ -12,7 +12,7 @@ import FreshnessChip from '../components/ui/FreshnessChip.vue';
 import { api } from '../api/actions';
 import { mensajeDeError } from '../api/errors';
 import { useUiStore } from '../stores/ui';
-import { fecha, hora, m3, medidaPieza, unidades } from '../utils/format';
+import { fecha, hora, m3, medidaPieza, numeroPedido, unidades } from '../utils/format';
 import { useAutoRefresh } from '../composables/useAutoRefresh';
 
 const ui = useUiStore();
@@ -179,8 +179,9 @@ async function validar() {
                   <p class="font-mono text-[10px] text-muted">{{ o.taco?.codigo_visible || o.id_taco }}</p>
                 </td>
                 <td class="td">
-                  <p class="font-mono text-xs font-semibold text-ink">{{ o.id_pedido }}</p>
+                  <p class="font-mono text-xs font-semibold text-ink">{{ numeroPedido(o.pedido) || o.id_pedido }}</p>
                   <p class="truncate text-[11px] text-ink-soft">{{ o.pedido?.cliente || '—' }}</p>
+                  <p class="num text-[10px] text-muted">{{ fecha(o.pedido?.pedido_fecha) }}</p>
                 </td>
                 <td class="td">
                   <p class="flex items-center gap-1 text-[11px] text-ink-soft">
@@ -249,6 +250,9 @@ async function validar() {
           <div class="rounded border border-line bg-canvas/60 p-3">
             <p class="text-[10px] font-semibold uppercase tracking-wide text-muted">Corte</p>
             <p class="mt-1 text-sm font-semibold text-ink">{{ seleccion.pedido?.nombre || seleccion.id_pedido }}</p>
+            <p class="mt-0.5 font-mono text-[10px] text-muted">
+              {{ numeroPedido(seleccion.pedido) || seleccion.id_pedido }} · {{ fecha(seleccion.pedido?.pedido_fecha) }}
+            </p>
             <p class="mt-0.5 num text-[11px] text-ink-soft">
               {{ medidaPieza(seleccion.largo_pieza_m, seleccion.ancho_pieza_m, seleccion.espesor_m) }}
             </p>
