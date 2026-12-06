@@ -68,10 +68,11 @@ Luego apunta `VITE_API_URL` al Worker.
 | `npm run dev` | Vite en desarrollo |
 | `npm run build` | Build de producción en `dist/` |
 | `npm run preview` | Sirve el build localmente |
-| `npm run smoke` | Prueba el cliente API contra el backend simulado (25 endpoints) |
+| `npm run smoke` | Prueba el cliente API contra el backend simulado (26 endpoints) |
 | `npm run e2e` | E2E con Chrome del sistema; requiere `npm run build` antes |
 | `npm run check:cache` | Verifica la caché de consultas sin navegador |
 | `npm run check:invalidaciones` | Verifica el mapa de invalidación tras mutaciones |
+| `npm run check:plan` | Compara `pedidos.opciones + calcularPlan` con `pedidos.plan` |
 
 `smoke` y `e2e` levantan el backend real de `gas/` en el simulador de Apps Script
 de `tests/`, sin tocar Google Sheets.
@@ -96,12 +97,12 @@ web/
   src/
     api/          transporte text/plain, refresh single-flight, errores, acciones,
                   queryCache (SWR) e invalidaciones por mutación
-    composables/  useQuery, useAutoRefresh, useFiltrosUrl, useMaquina
+    composables/  useQuery, useOpcionesPedido, useAutoRefresh, useFiltrosUrl, useMaquina
     stores/       auth (sesion), catalogo (enums/densidades), ui (toasts)
     router/       rutas y guards por permiso
     components/   layout y sistema de UI
     views/        una vista por pantalla
-    utils/        formato numerico/fechas, CSV, permisos
+    utils/        formato numerico/fechas, CSV, permisos, plan (FIFO local)
   public/
     spike.html    prueba de CORS contra /exec
   scripts/
@@ -125,7 +126,7 @@ web/
 | Inventario de tacos | `/tacos` | `tacos.list/get/actualizar/liquidar/descartar` |
 | Terminal de planta | `/terminal` | `ordenes.cola/get/iniciar/reportar/cerrar`, `mermas.crear`, `maquinas.list` |
 | Sierra | `/sierra/:idOrden` | `ordenes.get/iniciar/reportar/cerrar`, `tacos.list`, `maquinas.list` |
-| Pedidos | `/pedidos` | `pedidos.list/get/plan/sincronizar`, `ordenes.list/proyectar/crear/crearLote` |
+| Pedidos | `/pedidos` | `pedidos.list/get/opciones/sincronizar`, `ordenes.list/proyectar/crear/crearLote` |
 | Por entregar | `/por-entregar` | `ordenes.list`, `ordenes.cerrar` |
 | Historial de cortes | `/historial` | `ordenes.list`, `mermas.list`, `maquinas.list` |
 | Mis cortes | `/mis-cortes` | `ordenes.list` (scope forzado), `ordenes.cola`, `mermas.list` |
@@ -206,7 +207,7 @@ que el frontend combina **caché de consultas** con un **sondeo barato de revisi
 
 ### Invalidación tras mutaciones
 
-`src/api/invalidaciones.js` mapea 36 acciones (`ordenes.*`, `tacos.*`, `bloques.*`,
+`src/api/invalidaciones.js` mapea 39 acciones (`ordenes.*`, `tacos.*`, `bloques.*`,
 `precorte.*`, `pedidos.*`, `mermas.*`, `config.set`, admin, rendimientos) a los
 prefijos de caché que quedan obsoletos. Se aplica solo cuando el backend confirma.
 

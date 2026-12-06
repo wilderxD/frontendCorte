@@ -312,7 +312,6 @@ async function confirmarPrecorte() {
     mode.value = 'sugerencia';
     ui.success(`Precorte confirmado. ${tacosGenerados.value.length} tacos generados.`);
     await cargar();
-    await cargarSugerencia();
   } catch (e) {
     ui.error(mensajeDeError(e));
   } finally {
@@ -339,7 +338,6 @@ async function crearDesdeSugerencia(s) {
     });
     ui.success(`Orden ${orden.orden.codigo || orden.orden.id_orden} creada.`);
     await cargar();
-    await cargarSugerencia();
   } catch (e) {
     ui.error(mensajeDeError(e));
   } finally {
@@ -349,7 +347,6 @@ async function crearDesdeSugerencia(s) {
 
 async function alCrearOrden() {
   await cargar();
-  await cargarSugerencia();
 }
 
 async function anularBorrador() {

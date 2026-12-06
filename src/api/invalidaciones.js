@@ -2,17 +2,17 @@ import { queryCache } from './queryCache.js';
 
 // Prefijos de cache que quedan obsoletos tras cada mutacion.
 const ORDENES = ['ordenes.', 'tacos.', 'pedidos.', 'bloques.', 'balance.', 'dashboard.', 'mermas.'];
-const TACOS = ['tacos.', 'bloques.', 'ordenes.', 'balance.', 'dashboard.', 'mermas.'];
-const BLOQUES = ['bloques.', 'tacos.', 'precorte.', 'balance.', 'dashboard.'];
-const CIERRE = ['bloques.', 'tacos.', 'precorte.', 'balance.', 'dashboard.', 'mermas.'];
-const PRECORTES = ['precorte.', 'bloques.', 'tacos.', 'ordenes.', 'balance.', 'dashboard.'];
+const TACOS = ['tacos.', 'bloques.', 'ordenes.', 'pedidos.', 'balance.', 'dashboard.', 'mermas.'];
+const BLOQUES = ['bloques.', 'tacos.', 'precorte.', 'pedidos.', 'balance.', 'dashboard.'];
+const CIERRE = ['bloques.', 'tacos.', 'precorte.', 'pedidos.', 'balance.', 'dashboard.', 'mermas.'];
+const PRECORTES = ['precorte.', 'bloques.', 'tacos.', 'ordenes.', 'pedidos.', 'balance.', 'dashboard.'];
 const PEDIDOS = ['pedidos.', 'balance.', 'dashboard.'];
-const MERMAS = ['mermas.', 'balance.', 'bloques.', 'tacos.', 'dashboard.'];
-const MERMAS_GLOBAL = ['mermas.', 'balance.', 'bloques.', 'dashboard.'];
+const MERMAS = ['mermas.', 'balance.', 'bloques.', 'tacos.', 'pedidos.', 'dashboard.'];
+const MERMAS_GLOBAL = ['mermas.', 'balance.', 'bloques.', 'pedidos.', 'dashboard.'];
 const CONFIG = ['config.', 'catalogo.'];
 const MAQUINAS = ['maquinas.', 'admin.maquinas.', 'dashboard.'];
 const USUARIOS = ['admin.usuarios.', 'usuarios.'];
-const RENDIMIENTOS = ['rendimientos.', 'ordenes.', 'dashboard.'];
+const RENDIMIENTOS = ['rendimientos.', 'ordenes.', 'pedidos.', 'dashboard.'];
 
 const MAPA = {
   'ordenes.crear': ORDENES,

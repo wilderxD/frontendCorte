@@ -323,12 +323,36 @@ try {
   // 5c. Plan de produccion por pedido
   await page.goto(`${base}/pedidos`, { waitUntil: 'networkidle' });
   await page.waitForSelector('button:has-text("Planificar")', { timeout: 15000 });
+
+  let planModalCalls = 0;
+  let opcionesCalls = 0;
+  const contarPlanModal = (req) => {
+    if (req.method() !== 'POST') return;
+    const body = req.postData() || '';
+    if (body.includes('"pedidos.plan"')) planModalCalls += 1;
+    if (body.includes('"pedidos.opciones"')) opcionesCalls += 1;
+  };
+  page.on('request', contarPlanModal);
+
   await page.locator('button:has-text("Planificar")').first().click();
   await page.waitForSelector('text=Saldo objetivo', { timeout: 15000 });
   await page.waitForSelector('text=Tacos / bloques', { timeout: 15000 });
+  assert.equal(planModalCalls, 0, 'el plan no debe llamar pedidos.plan');
+  assert.ok(opcionesCalls >= 1, 'el plan debe cargar pedidos.opciones');
+
   const modalPlan = page.locator('.fixed.inset-0.z-50').last();
   await modalPlan.getByRole('button', { name: 'Cancelar', exact: true }).click();
-  step('plan de produccion: modal de cobertura');
+
+  await page.locator('button:has-text("Planificar")').first().click();
+  await page.waitForSelector('text=Saldo objetivo', { timeout: 15000 });
+  await page.waitForTimeout(300);
+  page.off('request', contarPlanModal);
+  assert.equal(planModalCalls, 0, 'reabrir el plan no debe llamar pedidos.plan');
+  assert.equal(opcionesCalls, 1, 'reabrir con cache no debe repetir pedidos.opciones');
+
+  await page.locator('.fixed.inset-0.z-50').last()
+    .getByRole('button', { name: 'Cancelar', exact: true }).click();
+  step('plan de produccion: modal de cobertura sin pedidos.plan');
 
   // 5c. Administracion de usuarios y configuracion
   await page.goto(`${base}/admin`, { waitUntil: 'networkidle' });
@@ -503,6 +527,49 @@ try {
   await page.screenshot({ path: path.join(__dirname, '..', 'e2e-precorte.png'), fullPage: false });
   step('precorte: sugerencia aplicada y confirmada');
 
+  // 7a. El plan de precorte usa solo los tacos generados.
+  let planLotePayload = null;
+  const capturarPlanLote = (req) => {
+    if (req.method() !== 'POST') return;
+    const body = req.postData() || '';
+    if (!body.includes('"pedidos.opciones"')) return;
+    try {
+      const parsed = JSON.parse(body);
+      if (Array.isArray(parsed.payload?.tacos) && parsed.payload.tacos.length) {
+        planLotePayload = parsed.payload;
+      }
+    } catch (e) {
+      /* payload invalido: lo reporta el assert */
+    }
+  };
+  page.on('request', capturarPlanLote);
+
+  await page
+    .locator('section:has-text("Tacos generados")')
+    .getByRole('button', { name: 'Asignar plan', exact: true })
+    .click();
+  await page.waitForSelector('text=Pedido a cubrir', { timeout: 15000 });
+  const modalPlanLote = page.locator('.fixed.inset-0.z-50').last();
+  await modalPlanLote.locator('select').selectOption({ index: 1 });
+  await modalPlanLote.getByRole('button', { name: 'Calcular plan', exact: true }).click();
+  await page.waitForSelector('text=Saldo objetivo', { timeout: 15000 });
+  await page.waitForTimeout(300);
+  page.off('request', capturarPlanLote);
+  assert.ok(planLotePayload, 'el plan de precorte debe enviar tacos generados');
+  assert.ok(planLotePayload.tacos.length >= 1, 'debe filtrar por al menos un taco generado');
+  await modalPlanLote.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  step('precorte: asignar plan filtrado por tacos generados');
+
+  let planCalls = 0;
+  let proyectarCalls = 0;
+  const contarPlan = (req) => {
+    if (req.method() !== 'POST') return;
+    const body = req.postData() || '';
+    if (body.includes('"pedidos.plan"')) planCalls += 1;
+    if (body.includes('"ordenes.proyectar"')) proyectarCalls += 1;
+  };
+  page.on('request', contarPlan);
+
   const botonAsignarTaco = page
     .locator('section:has-text("Tacos generados")')
     .getByRole('button', { name: 'Asignar', exact: true })
@@ -515,7 +582,45 @@ try {
   await page.waitForSelector('text=Crear orden', { timeout: 15000 });
   await page.locator('button:has-text("Crear orden")').click();
   await page.waitForSelector('text=creada para', { timeout: 15000 });
+  page.off('request', contarPlan);
+  assert.equal(planCalls, 0, `Asignar no debe llamar pedidos.plan (llamadas: ${planCalls})`);
+  assert.equal(proyectarCalls, 0, `Asignar no debe llamar ordenes.proyectar (llamadas: ${proyectarCalls})`);
   step('precorte: taco asignado a pedido real');
+
+  // 7a. Asignacion desde pedido con pedidos.opciones (una sola carga).
+  const llamadasAsignar = { opciones: 0, get: 0, tacos: 0, proyectar: 0 };
+  const contarAsignar = (req) => {
+    if (req.method() !== 'POST') return;
+    const body = req.postData() || '';
+    if (body.includes('"pedidos.opciones"')) llamadasAsignar.opciones += 1;
+    if (body.includes('"pedidos.get"')) llamadasAsignar.get += 1;
+    if (body.includes('"tacos.list"')) llamadasAsignar.tacos += 1;
+    if (body.includes('"ordenes.proyectar"')) llamadasAsignar.proyectar += 1;
+  };
+  page.on('request', contarAsignar);
+
+  await page.goto(`${base}/pedidos?texto=SHEET-E2E`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('button:has-text("Asignar")', { timeout: 15000 });
+  await page.locator('button:has-text("Asignar")').first().click();
+  await page.waitForSelector('text=Elige un taco disponible', { timeout: 15000 });
+  await page.waitForTimeout(500);
+  assert.ok(llamadasAsignar.opciones >= 1, 'debe cargar pedidos.opciones');
+  assert.equal(llamadasAsignar.get, 0, 'no debe llamar pedidos.get');
+  assert.equal(llamadasAsignar.tacos, 0, 'no debe llamar tacos.list');
+
+  const dialogoOpciones = page.locator('.fixed.inset-0.z-50').last();
+  const botonesTaco = dialogoOpciones.locator('button').filter({ hasText: 'rinde' });
+  if (await botonesTaco.count()) {
+    await botonesTaco.first().click();
+    await page.waitForSelector('text=Crear orden', { timeout: 15000 });
+    assert.equal(llamadasAsignar.proyectar, 0, 'elegir taco no debe llamar ordenes.proyectar');
+  } else {
+    const vacio = await dialogoOpciones.getByText(/No hay tacos disponibles/).count();
+    assert.ok(vacio > 0, 'sin tacos debe mostrar el estado vacio');
+  }
+  await dialogoOpciones.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  page.off('request', contarAsignar);
+  step('asignar desde pedido: una carga y seleccion sin red');
 
   await page.goto(`${base}/terminal`, { waitUntil: 'networkidle' });
   await page.waitForSelector('button:has-text("Iniciar corte")', { timeout: 15000 });

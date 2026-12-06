@@ -29,6 +29,7 @@ const CLAVES = [
   'maquinas.list',
   'precorte.list',
   'rendimientos.list',
+  'pedidos.opciones',
   'admin.usuarios.list'
 ];
 
@@ -66,14 +67,15 @@ assert.ok(presentes().includes('ordenes.list'));
 assert.ok(presentes().includes('config.get'));
 assert.ok(!presentes().includes('pedidos.list'));
 
-// 4. Una liquidacion tambien invalida ordenes (el taco va embebido en la vista).
+// 4. Una liquidacion tambien invalida pedidos y opciones.
 sembrar();
 assert.equal(invalidarTrasAccion('tacos.liquidar'), true);
 assert.ok(!presentes().includes('ordenes.list'));
 assert.ok(!presentes().includes('ordenes.cola'));
 assert.ok(!presentes().includes('tacos.list'));
 assert.ok(!presentes().includes('bloques.list'));
-assert.ok(presentes().includes('pedidos.list'));
+assert.ok(!presentes().includes('pedidos.list'));
+assert.ok(!presentes().includes('pedidos.opciones'));
 
 // 5. Merma invalida balance y dashboard.
 sembrar();
@@ -81,6 +83,7 @@ assert.equal(invalidarTrasAccion('mermas.crear'), true);
 assert.ok(!presentes().includes('mermas.list'));
 assert.ok(!presentes().includes('balance.get'));
 assert.ok(!presentes().includes('dashboard.get'));
+assert.ok(!presentes().includes('pedidos.opciones'));
 assert.ok(presentes().includes('ordenes.list'));
 
 // 6. Acciones de lectura no invalidan nada.
@@ -102,6 +105,21 @@ assert.equal(queryCache.get('ordenes.list', {}), null);
 // 8. El mapa cubre las mutaciones principales.
 ['ordenes.reportar', 'tacos.liquidar', 'bloques.cerrar', 'pedidos.sincronizar', 'config.set']
   .forEach((accion) => assert.ok(ACCIONES_MUTACION.includes(accion), accion));
+
+// 9. Las opciones de pedido se invalidan con cualquier cambio de inventario o rendimiento.
+[
+  'ordenes.crear',
+  'ordenes.crearLote',
+  'tacos.actualizar',
+  'precorte.confirmar',
+  'bloques.actualizar',
+  'rendimientos.crear',
+  'mermas.global.crear'
+].forEach((accion) => {
+  sembrar();
+  assert.equal(invalidarTrasAccion(accion), true, accion);
+  assert.ok(!presentes().includes('pedidos.opciones'), accion + ' debe invalidar opciones');
+});
 
 console.log('invalidaciones OK');
 console.log(JSON.stringify({ acciones: ACCIONES_MUTACION.length }));

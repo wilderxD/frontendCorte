@@ -242,6 +242,13 @@ try {
   assert.ok(planPedido.tacos_necesarios >= 1);
   ok('pedidos.plan', `${planPedido.tacos_necesarios} tacos / ${planPedido.bloques} bloque(s)`);
 
+  const opcionesPedido = await api.pedidos.opciones(pedido.id_linea);
+  assert.equal(opcionesPedido.pedido.id_linea, pedido.id_linea);
+  assert.ok(opcionesPedido.tacos.length >= 1, 'opciones debe traer tacos');
+  assert.ok(opcionesPedido.tacos[0].rinde > 0, 'opciones debe traer rinde');
+  assert.equal(opcionesPedido.truncado, false);
+  ok('pedidos.opciones', `${opcionesPedido.tacos.length} tacos / rinde ${opcionesPedido.tacos[0].rinde}`);
+
   // 7. Sugerencias y plan
   const sug = await api.sugerencias.precorte({ id_bloque: idBloque });
   assert.ok(Array.isArray(sug.cortes_m));

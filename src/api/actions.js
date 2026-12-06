@@ -58,6 +58,13 @@ export const api = {
       ...(limiteTacos ? { limite_tacos: limiteTacos } : {}),
       ...(Array.isArray(tacos) && tacos.length ? { tacos } : {})
     }),
+    opciones: (idLinea, opciones = {}) => call('pedidos.opciones', {
+      id_linea: idLinea,
+      ...(opciones.limite ? { limite: opciones.limite } : {}),
+      ...(Array.isArray(opciones.tacos) && opciones.tacos.length
+        ? { tacos: opciones.tacos }
+        : {})
+    }),
     importar: (payload) => call('pedidos.importar', payload),
     sincronizar: (payload = {}) => call('pedidos.sincronizar', payload)
   },

@@ -10,6 +10,7 @@
     "build": "vite build",
     "check:cache": "node scripts/check-query-cache.mjs",
     "check:invalidaciones": "node scripts/check-invalidaciones.mjs",
+    "check:plan": "node scripts/check-plan.mjs",
     "preview": "vite preview",
     "smoke": "node scripts/smoke-api.mjs",
     "e2e": "node scripts/e2e-smoke.mjs"

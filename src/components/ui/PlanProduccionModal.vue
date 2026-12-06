@@ -6,6 +6,8 @@ import AppButton from './AppButton.vue';
 import AppSpinner from './AppSpinner.vue';
 import { api } from '../../api/actions';
 import { mensajeDeError } from '../../api/errors';
+import { useOpcionesPedido } from '../../composables/useOpcionesPedido';
+import { calcularPlan } from '../../utils/plan';
 import { fecha, numeroPedido, unidades, uuid } from '../../utils/format';
 
 const props = defineProps({
@@ -18,53 +20,76 @@ const props = defineProps({
 const emit = defineEmits(['close', 'created']);
 
 const linea = ref('');
-const plan = ref(null);
-const loading = ref(false);
-const error = ref('');
 const busy = ref(false);
 const formError = ref('');
 const seleccion = reactive({});
 const evento = ref('');
+
+const { data: opciones, loading, error, cargar: cargarOpciones } = useOpcionesPedido(linea, {
+  limite: 100,
+  tacos: computed(() => props.tacoIds)
+});
+
+const errorMsg = computed(() => (error.value ? mensajeDeError(error.value) : ''));
+
+const plan = computed(() => {
+  const data = opciones.value;
+  if (!data || !data.pedido) return null;
+  if (String(data.pedido.id_linea) !== String(linea.value)) return null;
+
+  const calculado = calcularPlan(data.tacos, data.saldo_objetivo, {
+    limite: data.limite,
+    tacos_disponibles: data.tacos_disponibles,
+    truncado: data.truncado
+  });
+
+  return {
+    ...calculado,
+    pedido: data.pedido,
+    comprometido: data.comprometido
+  };
+});
+
+const cargando = computed(() => (
+  loading.value || (Boolean(linea.value) && !plan.value && !errorMsg.value)
+));
 
 watch(
   () => props.open,
   (open) => {
     if (!open) return;
     linea.value = props.idLinea || '';
-    plan.value = null;
-    error.value = '';
     formError.value = '';
-    Object.keys(seleccion).forEach((k) => delete seleccion[k]);
     evento.value = uuid();
     if (linea.value) cargar();
   },
   { immediate: true }
 );
 
+watch(
+  () => (plan.value ? plan.value.asignaciones.map((a) => a.id_taco).join('|') : ''),
+  () => {
+    const actuales = new Set(
+      plan.value ? plan.value.asignaciones.map((a) => a.id_taco) : []
+    );
+    Object.keys(seleccion).forEach((id) => {
+      if (!actuales.has(id)) delete seleccion[id];
+    });
+    actuales.forEach((id) => {
+      if (seleccion[id] === undefined) seleccion[id] = true;
+    });
+  },
+  { immediate: true }
+);
+
 async function cargar() {
   if (!linea.value) return;
-  loading.value = true;
-  error.value = '';
-  plan.value = null;
-  try {
-    plan.value = await api.pedidos.plan(
-      linea.value,
-      100,
-      props.tacoIds.length ? props.tacoIds : undefined
-    );
-    (plan.value.asignaciones || []).forEach((a) => {
-      seleccion[a.id_taco] = true;
-    });
-  } catch (e) {
-    error.value = mensajeDeError(e);
-  } finally {
-    loading.value = false;
-  }
+  formError.value = '';
+  await cargarOpciones();
 }
 
 function elegirLinea() {
   if (!linea.value) return;
-  plan.value = null;
   cargar();
 }
 
@@ -144,8 +169,8 @@ async function asignar() {
         </div>
       </div>
 
-      <AppSpinner v-if="loading" :loading="true" />
-      <AppSpinner v-else-if="error" :error="error" @retry="cargar" />
+      <AppSpinner v-if="cargando" :loading="true" />
+      <AppSpinner v-else-if="errorMsg" :error="errorMsg" @retry="cargar" />
 
       <div v-else-if="plan" class="space-y-4">
         <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -162,7 +187,7 @@ async function asignar() {
           <div class="rounded border border-line bg-canvas/60 p-2">
             <p class="text-[10px] uppercase text-muted">Tacos / bloques</p>
             <p class="num text-lg font-bold text-ink">{{ plan.tacos_necesarios }} / {{ plan.bloques }}</p>
-            <p class="text-[10px] text-muted">{{ plan.tacos_disponibles }} disponibles</p>
+            <p class="text-[10px] text-muted">{{ plan.tacos_disponibles }}{{ plan.truncado ? '+' : '' }} disponibles</p>
           </div>
           <div class="rounded border p-2" :class="plan.faltante > 0 ? 'border-amber-300 bg-amber-50' : 'border-emerald-300 bg-emerald-50'">
             <p class="text-[10px] uppercase text-muted">Faltante</p>
