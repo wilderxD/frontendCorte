@@ -65,6 +65,7 @@ export const api = {
         ? { tacos: opciones.tacos }
         : {})
     }),
+    opcionesGrupo: (payload) => call('pedidos.opcionesGrupo', payload),
     importar: (payload) => call('pedidos.importar', payload),
     sincronizar: (payload = {}) => call('pedidos.sincronizar', payload)
   },
@@ -78,6 +79,7 @@ export const api = {
     proyectar: (idTaco, idLinea) => call('ordenes.proyectar', { id_taco: idTaco, id_linea: idLinea }),
     crear: (payload) => call('ordenes.crear', payload),
     crearLote: (payload) => call('ordenes.crearLote', payload),
+    crearLoteGrupo: (payload) => call('ordenes.crearLoteGrupo', payload),
     list: (payload = {}) => call('ordenes.list', payload),
     get: (idOrden) => call('ordenes.get', { id_orden: idOrden }),
     cola: (payload = {}) => call('ordenes.cola', payload),

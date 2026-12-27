@@ -17,6 +17,7 @@ const RENDIMIENTOS = ['rendimientos.', 'ordenes.', 'pedidos.', 'dashboard.'];
 const MAPA = {
   'ordenes.crear': ORDENES,
   'ordenes.crearLote': ORDENES,
+  'ordenes.crearLoteGrupo': ORDENES,
   'ordenes.iniciar': ORDENES,
   'ordenes.reportar': ORDENES,
   'ordenes.cerrar': ORDENES,

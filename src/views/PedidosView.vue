@@ -1,7 +1,18 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ArrowRight, FileSpreadsheet, History, RefreshCw, Search, Upload, Wand2 } from 'lucide-vue-next';
+import {
+  ArrowRight,
+  FileSpreadsheet,
+  History,
+  List,
+  RefreshCw,
+  Ruler,
+  Search,
+  Upload,
+  Users,
+  Wand2
+} from 'lucide-vue-next';
 import AppShell from '../components/layout/AppShell.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import DensidadChip from '../components/ui/DensidadChip.vue';
@@ -15,7 +26,9 @@ import AppSpinner from '../components/ui/AppSpinner.vue';
 import EstadosErpChecklist from '../components/pedidos/EstadosErpChecklist.vue';
 import SincronizarSheetModal from '../components/pedidos/SincronizarSheetModal.vue';
 import HistorialPedidoModal from '../components/pedidos/HistorialPedidoModal.vue';
+import GrupoPedidos from '../components/pedidos/GrupoPedidos.vue';
 import PlanProduccionModal from '../components/ui/PlanProduccionModal.vue';
+import PlanMedidaModal from '../components/pedidos/PlanMedidaModal.vue';
 import { api } from '../api/actions';
 import { mensajeDeError } from '../api/errors';
 import { useAuthStore } from '../stores/auth';
@@ -41,6 +54,11 @@ const ESTADOS_ERP = [
   'SIN_ESTADO'
 ];
 const ESTADOS_DEFAULT = ESTADOS_ERP.filter((e) => e !== 'DESPACHO TOTAL');
+const VISTAS = [
+  { id: 'lista', label: 'Lista', icon: List },
+  { id: 'cliente', label: 'Por cliente', icon: Users },
+  { id: 'medida', label: 'Por medida', icon: Ruler }
+];
 
 function leerEstados() {
   try {
@@ -55,6 +73,8 @@ function leerEstados() {
 
 const asignar = reactive({ open: false, idLinea: '', densidad: 0 });
 const planModal = reactive({ open: false, idLinea: '' });
+const planMedida = reactive({ open: false, grupo: null });
+const recarga = ref(0);
 const syncOpen = ref(false);
 const historial = reactive({ open: false, idLinea: '', pedido: null });
 
@@ -64,19 +84,20 @@ const filtros = reactive({
   tipo_pieza: '',
   solo_pendientes: true,
   estadosErp: leerEstados(),
+  vista: 'lista',
+  grupo: '',
   limit: 30,
   offset: 0
 });
 
 let timer = null;
+let countsErpCache = {};
 
 const resumen = computed(() => lista.value.resumen || {});
 const estadosCounts = computed(() => resumen.value.por_estado_erp || {});
 
-function construirPayload() {
+function construirFiltros() {
   const payload = {
-    limit: filtros.limit,
-    offset: filtros.offset,
     solo_pendientes: filtros.solo_pendientes
   };
   if (filtros.texto.trim()) payload.texto = filtros.texto.trim();
@@ -85,13 +106,46 @@ function construirPayload() {
 
   const seleccion = filtros.estadosErp.map((e) => String(e).toUpperCase());
   const todos = ESTADOS_ERP.every((e) => seleccion.includes(e)) &&
-    Object.keys(estadosCounts.value).every((e) => seleccion.includes(e));
+    Object.keys(countsErpCache).every((e) => seleccion.includes(e));
 
   if (seleccion.length && !todos) payload.estados_erp = seleccion;
   return payload;
 }
 
+function construirPayload() {
+  const agrupado = filtros.vista !== 'lista';
+  return {
+    ...construirFiltros(),
+    limit: agrupado ? 1 : filtros.limit,
+    offset: agrupado ? 0 : filtros.offset
+  };
+}
+
+const payloadBase = computed(() => (
+  filtros.estadosErp.length ? construirFiltros() : null
+));
+
+const gruposCliente = computed(() => resumen.value.por_cliente || []);
+const gruposMedida = computed(() => resumen.value.por_medida || []);
+
+function claveCliente(grupo) {
+  return grupo.cliente || '__SIN_CLIENTE__';
+}
+
+function toggleGrupo(key) {
+  filtros.grupo = filtros.grupo === key ? '' : key;
+}
+
+function cambiarVista(vista) {
+  if (filtros.vista === vista) return;
+  filtros.vista = vista;
+  filtros.offset = 0;
+  filtros.grupo = '';
+  cargar();
+}
+
 function mapearRespuesta(data) {
+  countsErpCache = (data && data.resumen && data.resumen.por_estado_erp) || {};
   const seleccion = filtros.estadosErp.map((e) => String(e).toUpperCase());
   if (seleccion.length) return data;
 
@@ -140,6 +194,8 @@ useFiltrosUrl(
     densidad_kg_m3: 'string',
     tipo_pieza: 'string',
     solo_pendientes: 'bool',
+    vista: 'string',
+    grupo: 'string',
     offset: 'number'
   },
   {
@@ -148,11 +204,15 @@ useFiltrosUrl(
       densidad_kg_m3: '',
       tipo_pieza: '',
       solo_pendientes: true,
+      vista: 'lista',
+      grupo: '',
       offset: 0
     },
     alCambiar: () => cargar()
   }
 );
+
+if (!VISTAS.some((v) => v.id === filtros.vista)) filtros.vista = 'lista';
 
 onMounted(async () => {
   await catalogo.load().catch(() => {});
@@ -162,6 +222,7 @@ function buscar() {
   clearTimeout(timer);
   timer = setTimeout(() => {
     filtros.offset = 0;
+    filtros.grupo = '';
     cargar();
   }, 320);
 }
@@ -169,6 +230,7 @@ function buscar() {
 function setDensidad(d) {
   filtros.densidad_kg_m3 = String(filtros.densidad_kg_m3) === String(d) ? '' : d;
   filtros.offset = 0;
+  filtros.grupo = '';
   cargar();
 }
 
@@ -181,6 +243,7 @@ function alCambiarEstados(estados) {
   filtros.estadosErp = estados;
   localStorage.setItem(ESTADOS_ERP_KEY, JSON.stringify(estados));
   filtros.offset = 0;
+  filtros.grupo = '';
   cargar();
 }
 
@@ -205,6 +268,24 @@ function alCrearLote(data) {
   );
   planModal.open = false;
   cargar();
+  recarga.value += 1;
+}
+
+function abrirPlanMedida(grupo) {
+  planMedida.grupo = grupo;
+  planMedida.open = true;
+}
+
+function alCrearGrupo(data) {
+  if (data && data.precorte) {
+    cargar();
+    recarga.value += 1;
+    return;
+  }
+  planMedida.open = false;
+  planMedida.grupo = null;
+  cargar();
+  recarga.value += 1;
 }
 
 function abrirHistorial(p) {
@@ -215,6 +296,7 @@ function abrirHistorial(p) {
 
 async function alCrear() {
   await cargar();
+  recarga.value += 1;
 }
 </script>
 
@@ -264,19 +346,43 @@ async function alCrear() {
     </div>
 
     <section class="card overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas/40 px-3 py-2">
+        <div
+          class="flex overflow-hidden rounded border border-line text-xs font-semibold"
+          role="tablist"
+          aria-label="Vista de pedidos"
+        >
+          <button
+            v-for="v in VISTAS"
+            :key="v.id"
+            type="button"
+            role="tab"
+            :aria-selected="filtros.vista === v.id"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5"
+            :class="filtros.vista === v.id ? 'bg-navy text-white' : 'bg-white text-muted hover:text-ink'"
+            @click="cambiarVista(v.id)"
+          >
+            <component :is="v.icon" class="h-3.5 w-3.5" /> {{ v.label }}
+          </button>
+        </div>
+        <span v-if="filtros.vista !== 'lista'" class="text-[11px] text-muted">
+          {{ filtros.vista === 'cliente' ? gruposCliente.length : gruposMedida.length }} grupo(s) ·
+          totales sobre los filtros actuales
+        </span>
+      </div>
       <div class="border-b border-line p-3">
         <div class="flex flex-wrap items-center gap-2">
           <div class="relative min-w-[220px] flex-1">
             <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
             <input v-model="filtros.texto" class="input h-9 pl-8 text-xs" placeholder="Buscar pedido, cliente o codigo..." @input="buscar" />
           </div>
-          <select v-model="filtros.tipo_pieza" class="select h-9 w-auto text-xs" @change="filtros.offset = 0; cargar()">
+          <select v-model="filtros.tipo_pieza" class="select h-9 w-auto text-xs" @change="filtros.offset = 0; filtros.grupo = ''; cargar()">
             <option value="">Todo tipo</option>
             <option v-for="t in catalogo.tiposPieza" :key="t" :value="t">{{ t }}</option>
           </select>
           <EstadosErpChecklist :model-value="filtros.estadosErp" :counts="estadosCounts" @update:model-value="alCambiarEstados" />
           <label class="flex items-center gap-1.5 text-xs text-ink-soft">
-            <input v-model="filtros.solo_pendientes" type="checkbox" class="h-4 w-4 rounded border-line text-navy" @change="filtros.offset = 0; cargar()" />
+            <input v-model="filtros.solo_pendientes" type="checkbox" class="h-4 w-4 rounded border-line text-navy" @change="filtros.offset = 0; filtros.grupo = ''; cargar()" />
             Solo pendientes
           </label>
         </div>
@@ -303,7 +409,8 @@ async function alCrear() {
           ? 'Importa el reporte del ERP o revisa el checklist de estados.'
           : 'No hay estados ERP seleccionados. Activa alguno en el checklist.'"
       />
-      <div v-else class="table-wrap">
+      <template v-else>
+      <div v-if="filtros.vista === 'lista'" class="table-wrap">
         <table class="w-full border-collapse">
           <thead class="bg-canvas/60">
             <tr>
@@ -370,7 +477,45 @@ async function alCrear() {
           </tbody>
         </table>
       </div>
-      <PaginationBar v-if="lista.total > lista.limit" :total="lista.total" :limit="lista.limit" :offset="lista.offset" @update:offset="setOffset" />
+      <div v-else-if="filtros.vista === 'cliente'" class="divide-y divide-line">
+        <GrupoPedidos
+          v-for="g in gruposCliente"
+          :key="'c-' + claveCliente(g)"
+          :grupo="g"
+          tipo="cliente"
+          :abierto="filtros.grupo === claveCliente(g)"
+          :payload-base="payloadBase"
+          :recarga="recarga"
+          @toggle="toggleGrupo(claveCliente(g))"
+          @historial="abrirHistorial"
+          @planificar="abrirPlan"
+          @asignar="abrirAsignacion"
+        />
+      </div>
+      <div v-else class="divide-y divide-line">
+        <GrupoPedidos
+          v-for="g in gruposMedida"
+          :key="'m-' + g.key"
+          :grupo="g"
+          tipo="medida"
+          :abierto="filtros.grupo === g.key"
+          :payload-base="payloadBase"
+          :recarga="recarga"
+          @toggle="toggleGrupo(g.key)"
+          @historial="abrirHistorial"
+          @planificar="abrirPlan"
+          @asignar="abrirAsignacion"
+          @planificar-medida="abrirPlanMedida"
+        />
+      </div>
+      </template>
+      <PaginationBar
+        v-if="filtros.vista === 'lista' && lista.total > lista.limit"
+        :total="lista.total"
+        :limit="lista.limit"
+        :offset="lista.offset"
+        @update:offset="setOffset"
+      />
     </section>
 
     <AsignarOrdenModal
@@ -387,6 +532,13 @@ async function alCrear() {
       :id-linea="planModal.idLinea"
       @close="planModal.open = false"
       @created="alCrearLote"
+    />
+
+    <PlanMedidaModal
+      :open="planMedida.open"
+      :grupo="planMedida.grupo"
+      @close="planMedida.open = false"
+      @created="alCrearGrupo"
     />
 
     <SincronizarSheetModal

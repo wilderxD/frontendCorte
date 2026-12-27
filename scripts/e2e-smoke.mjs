@@ -662,6 +662,170 @@ try {
   await page.screenshot({ path: path.join(__dirname, '..', 'e2e-historial.png'), fullPage: true });
   step('historial: cortes por dia, operador y maquina');
 
+  // 7b3. Pedidos agrupados: vista por medida, por cliente, acordeon y URL.
+  const claveMedidaE2E = '2|1|0.0254|14|PLANCHA';
+  seed('bloques.crear', {
+    codigo_lote: 'LOTE-E2E-MEDIDA',
+    densidad_codigo: 'D-14',
+    alto_m: 1.2,
+    ancho_m: 2.08,
+    largo_m: 10,
+    fecha_ingreso: '2026-06-05'
+  });
+  seed('pedidos.importar', {
+    archivo: 'e2e-medida.json',
+    modo: 'MERGE',
+    filas: [{
+      PEDIDOANO: 2026,
+      PEDIDOSERIE: 7,
+      PEDIDONUMERO: 9801,
+      PEDIDOFECHA: '2026-06-01',
+      FECHAENTREGA: '2026-06-20',
+      DIASATRASO: 0,
+      PEDIDOESTADO: 'AUTORIZADO',
+      LINEA: 'ESPUMA',
+      SUBLINEA: 'PLANCHAS',
+      DENSIDAD: 'ESPUMA 14KG/M3',
+      CODIGO: 'E2E-MEDIDA-14',
+      NOMBRE: 'PLANCHA ESPUMA (D-14KG/M3) 2.00M X 1.00M X 1"',
+      UM: 'UN',
+      CANTIDAD: 50000,
+      ATENDIDO: 0,
+      SALDO: 50000,
+      CLIENTE: 'CLIENTE MEDIDA E2E',
+      CLIENTERUC: '20100000077'
+    }]
+  });
+
+  const payloadsLista = [];
+  const capturarLista = (req) => {
+    if (req.method() !== 'POST') return;
+    const body = req.postData() || '';
+    if (!body.includes('"pedidos.list"')) return;
+    try {
+      const parsed = JSON.parse(body);
+      payloadsLista.push(parsed.payload || {});
+    } catch (e) {
+      /* payload invalido */
+    }
+  };
+  page.on('request', capturarLista);
+  const urlMedidaE2E = `${base}/pedidos?vista=medida&grupo=${encodeURIComponent(claveMedidaE2E)}`;
+  await page.goto(urlMedidaE2E, { waitUntil: 'networkidle' });
+  await page.waitForSelector(
+    'button[role="tab"][aria-selected="true"]:has-text("Por medida")',
+    { timeout: 15000 }
+  );
+  await page.waitForSelector('section.card > div.divide-y > div button[aria-expanded]', { timeout: 15000 });
+  await page.waitForSelector('text=CLIENTE MEDIDA E2E', { timeout: 15000 });
+  const grupoMedidaE2E = page
+    .locator('section.card > div.divide-y > div')
+    .filter({ hasText: 'CLIENTE MEDIDA E2E' })
+    .first();
+  assert.equal(
+    await grupoMedidaE2E.locator('button[aria-expanded]').first().getAttribute('aria-expanded'),
+    'true',
+    'el grupo de la URL debe abrirse'
+  );
+  await grupoMedidaE2E.locator('[id^="grupo-medida-"] tbody tr').first().waitFor({
+    state: 'visible',
+    timeout: 15000
+  });
+  page.off('request', capturarLista);
+  assert.ok(
+    payloadsLista.some((p) => p.medida === claveMedidaE2E && p.limit === 100),
+    'expandir debe consultar pedidos.list por medida con limit 100'
+  );
+  assert.ok(
+    payloadsLista.some((p) => p.limit === 1 && p.offset === 0),
+    'la vista agrupada pide solo el resumen al backend'
+  );
+  await page.screenshot({ path: path.join(__dirname, '..', 'e2e-pedidos-medida.png'), fullPage: false });
+
+  // Recargar conserva vista y grupo expandido.
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('text=CLIENTE MEDIDA E2E', { timeout: 15000 });
+  const grupoMedidaRecargado = page
+    .locator('section.card > div.divide-y > div')
+    .filter({ hasText: 'CLIENTE MEDIDA E2E' })
+    .first();
+  assert.equal(
+    await grupoMedidaRecargado.locator('button[aria-expanded]').first().getAttribute('aria-expanded'),
+    'true',
+    'el grupo debe seguir abierto tras recargar'
+  );
+  await grupoMedidaRecargado.locator('[id^="grupo-medida-"] tbody tr').first().waitFor({
+    state: 'visible',
+    timeout: 15000
+  });
+
+  // Cambiar a Por cliente y expandir el cliente de la linea sembrada.
+  await page.click('button[role="tab"]:has-text("Por cliente")');
+  await page.waitForFunction(() => location.search.includes('vista=cliente'), null, { timeout: 5000 });
+  await page.waitForSelector('section.card > div.divide-y > div button[aria-expanded]', { timeout: 15000 });
+  const grupoClienteE2E = page
+    .locator('section.card > div.divide-y > div')
+    .filter({ hasText: 'CLIENTE MEDIDA E2E' })
+    .first();
+  await grupoClienteE2E.locator('button[aria-expanded]').first().click();
+  await page.waitForFunction(() => location.search.includes('grupo='), null, { timeout: 5000 });
+  await grupoClienteE2E
+    .locator('[id^="grupo-cliente-"] tbody tr', { hasText: '7-9801' })
+    .first()
+    .waitFor({ state: 'visible', timeout: 15000 });
+  step('pedidos agrupados: por medida y por cliente con acordeon y URL');
+
+  // 7b4. Planificar medida: tacos disponibles, bloque en almacen y precorte BORRADOR.
+  await page.goto(urlMedidaE2E, { waitUntil: 'networkidle' });
+  await page.waitForSelector('text=CLIENTE MEDIDA E2E', { timeout: 15000 });
+  const raizPlanE2E = page
+    .locator('section.card > div.divide-y > div')
+    .filter({ hasText: 'CLIENTE MEDIDA E2E' })
+    .first();
+  const botonPlanMedida = raizPlanE2E.locator('button:has-text("Planificar medida")');
+  await botonPlanMedida.waitFor({ state: 'visible', timeout: 15000 });
+
+  let llamadasProhibidas = 0;
+  let llamadasOpcionesGrupo = 0;
+  const contarGrupo = (req) => {
+    if (req.method() !== 'POST') return;
+    const body = req.postData() || '';
+    if (body.includes('"pedidos.opcionesGrupo"')) llamadasOpcionesGrupo += 1;
+    if (body.includes('"pedidos.plan"') || body.includes('"ordenes.proyectar"')) llamadasProhibidas += 1;
+  };
+  page.on('request', contarGrupo);
+
+  await botonPlanMedida.click();
+  const modalMedida = page.locator('.fixed.inset-0.z-50').last();
+  await modalMedida.getByText('Saldo del grupo', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+  await modalMedida.getByText('Tacos disponibles', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+  await modalMedida.getByText('Cobertura con bloque en almacén', { exact: true }).first().waitFor({
+    state: 'visible',
+    timeout: 15000
+  });
+  await modalMedida.getByText('LOTE-E2E-MEDIDA').first().waitFor({ state: 'visible', timeout: 15000 });
+  await modalMedida.getByText('Cortar', { exact: false }).first().waitFor({ state: 'visible', timeout: 20000 });
+  await page.waitForFunction(
+    () => {
+      const b = [...document.querySelectorAll('button')]
+        .find((x) => x.textContent.includes('Crear precorte (BORRADOR)'));
+      return Boolean(b) && !b.disabled;
+    },
+    null,
+    { timeout: 20000 }
+  );
+  assert.ok(llamadasOpcionesGrupo >= 1, 'debe consultar pedidos.opcionesGrupo');
+  assert.equal(llamadasProhibidas, 0, 'planificar medida no debe llamar pedidos.plan ni ordenes.proyectar');
+  await page.screenshot({ path: path.join(__dirname, '..', 'e2e-plan-medida.png'), fullPage: false });
+
+  await modalMedida.getByRole('button', { name: 'Crear precorte (BORRADOR)' }).click();
+  await modalMedida.getByText('creado en BORRADOR').first().waitFor({ state: 'visible', timeout: 15000 });
+  page.off('request', contarGrupo);
+  await page.screenshot({ path: path.join(__dirname, '..', 'e2e-plan-medida-bloque.png'), fullPage: false });
+  await modalMedida.getByRole('button', { name: 'Abrir precorte' }).click();
+  await page.waitForURL('**/precorte/**', { timeout: 15000 });
+  step('planificar medida: tacos, bloque sugerido y precorte en BORRADOR');
+
   // 7c. RBAC de operario en un contexto limpio
   seed('admin.usuarios.create', {
     id_usuario: 'ope2e',
@@ -710,7 +874,7 @@ try {
 
   assert.equal(problemas.length, 0, `Errores de consola:\n${problemas.join('\n')}`);
   console.log('\nE2E OK');
-  console.log(JSON.stringify({ pantallas: 13, capturas: 13 }, null, 2));
+  console.log(JSON.stringify({ pantallas: 16, capturas: 16 }, null, 2));
 } catch (e) {
   console.error('\nE2E FALLO');
   console.error(e);

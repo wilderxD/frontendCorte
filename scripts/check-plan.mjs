@@ -13,7 +13,7 @@ const root = path.resolve(__dirname, '..', '..');
 
 const { installGlobals } = require(path.join(root, 'tests', 'fake-gas.js'));
 const { loadApp } = require(path.join(root, 'tests', 'gas-loader.js'));
-const { calcularPlan } = await import('../src/utils/plan.js');
+const { calcularPlan, calcularPlanGrupo } = await import('../src/utils/plan.js');
 
 installGlobals();
 
@@ -228,9 +228,117 @@ App.Sheets.appendObjects('RENDIMIENTOS_EMPIRICOS', [{
 const empirico = comparar(leerOpciones(key100), leerPlan(key100), 'empirico');
 assert.equal(empirico.asignaciones[0].rinde, 37);
 
+// --- Plan por medida (grupo): minimizar exceso con desempate FIFO ---
+const lineasGrupo = [
+  {
+    id_linea: 'L-PRIORIDAD', id_pedido: 'P-1', cliente: 'CLIENTE 1',
+    saldo_objetivo: 20, prioridad_score: 10, dias_atraso: 0, fecha_entrega: '2026-06-10'
+  },
+  {
+    id_linea: 'L-SEGUNDA', id_pedido: 'P-2', cliente: 'CLIENTE 2',
+    saldo_objetivo: 50, prioridad_score: 5, dias_atraso: 5, fecha_entrega: '2026-06-01'
+  }
+];
+const tacosGrupo = [
+  { id_taco: 'T1', id_bloque: 'B1', codigo_lote: 'LOTE-B1', fecha_ingreso: '2026-06-01', secuencia: 1, rinde: 30, modo_sugerido: 'GEOMETRICO' },
+  { id_taco: 'T2', id_bloque: 'B1', codigo_lote: 'LOTE-B1', fecha_ingreso: '2026-06-01', secuencia: 2, rinde: 10, modo_sugerido: 'GEOMETRICO' },
+  { id_taco: 'T3', id_bloque: 'B2', codigo_lote: 'LOTE-B2', fecha_ingreso: '2026-06-02', secuencia: 1, rinde: 25, modo_sugerido: 'GEOMETRICO' },
+  { id_taco: 'T4', id_bloque: 'B2', codigo_lote: 'LOTE-B2', fecha_ingreso: '2026-06-02', secuencia: 2, rinde: 25, modo_sugerido: 'GEOMETRICO' }
+];
+
+const planGrupo = calcularPlanGrupo(lineasGrupo, tacosGrupo, { limite: 100 });
+assert.equal(planGrupo.saldo_objetivo, 70);
+assert.equal(planGrupo.cobertura_total, 70);
+assert.equal(planGrupo.exceso_total, 10);
+assert.equal(planGrupo.faltante, 0);
+assert.equal(planGrupo.tacos_necesarios, 3);
+assert.equal(planGrupo.bloques, 2);
+assert.deepEqual(planGrupo.tacos_no_usados, ['T2']);
+assert.deepEqual(
+  planGrupo.asignaciones.map((a) => [a.id_linea, a.id_taco, a.cubre, a.exceso, a.acumulado]),
+  [
+    ['L-PRIORIDAD', 'T3', 20, 5, 20],
+    ['L-SEGUNDA', 'T1', 30, 0, 30],
+    ['L-SEGUNDA', 'T4', 20, 5, 50]
+  ]
+);
+assert.deepEqual(
+  planGrupo.lineas.map((l) => [l.id_linea, l.tacos, l.cubierto, l.faltante, l.exceso]),
+  [
+    ['L-PRIORIDAD', 1, 20, 0, 5],
+    ['L-SEGUNDA', 2, 50, 0, 5]
+  ]
+);
+assert.ok(planGrupo.advertencias.includes('SOBREPRODUCCION_ULTIMO_TACO'));
+assert.equal(planGrupo.advertencias.includes('FALTANTE'), false);
+
+// Desempate FIFO cuando dos tacos tienen el mismo rinde (el mas antiguo gana
+// sin importar el orden de entrada).
+const planFifo = calcularPlanGrupo(
+  [{ id_linea: 'L-1', saldo_objetivo: 10, prioridad_score: 1 }],
+  [
+    { id_taco: 'NUEVO', id_bloque: 'B2', fecha_ingreso: '2026-06-05', secuencia: 1, rinde: 10 },
+    { id_taco: 'VIEJO', id_bloque: 'B1', fecha_ingreso: '2026-06-01', secuencia: 1, rinde: 10 }
+  ]
+);
+assert.deepEqual(planFifo.asignaciones.map((a) => a.id_taco), ['VIEJO']);
+assert.equal(planFifo.asignaciones[0].exceso, 0);
+assert.deepEqual(planFifo.advertencias, []);
+
+// Sin taco suficiente: toma el de mayor rinde; el segundo alcanza lo que queda.
+const planFaltante = calcularPlanGrupo(
+  [{ id_linea: 'L-1', saldo_objetivo: 100, prioridad_score: 1 }],
+  [
+    { id_taco: 'A', id_bloque: 'B1', fecha_ingreso: '2026-06-01', secuencia: 1, rinde: 40 },
+    { id_taco: 'B', id_bloque: 'B1', fecha_ingreso: '2026-06-01', secuencia: 2, rinde: 30 }
+  ]
+);
+assert.deepEqual(planFaltante.asignaciones.map((a) => [a.id_taco, a.cubre]), [['A', 40], ['B', 30]]);
+assert.equal(planFaltante.faltante, 30);
+assert.equal(planFaltante.exceso_total, 0);
+assert.ok(planFaltante.advertencias.includes('FALTANTE'));
+
+// Limite alcanzado.
+const planLimite = calcularPlanGrupo(
+  [{ id_linea: 'L-1', saldo_objetivo: 100, prioridad_score: 1 }],
+  [
+    { id_taco: 'A', id_bloque: 'B1', fecha_ingreso: '2026-06-01', secuencia: 1, rinde: 40 },
+    { id_taco: 'B', id_bloque: 'B1', fecha_ingreso: '2026-06-01', secuencia: 2, rinde: 30 }
+  ],
+  { limite: 1 }
+);
+assert.equal(planLimite.tacos_necesarios, 1);
+assert.equal(planLimite.faltante, 60);
+assert.ok(planLimite.advertencias.includes('FALTANTE'));
+assert.ok(planLimite.advertencias.includes('LIMITE_ALCANZADO'));
+
+// Sin tacos.
+const planSinTacos = calcularPlanGrupo(
+  [{ id_linea: 'L-1', saldo_objetivo: 10, prioridad_score: 1 }],
+  []
+);
+assert.equal(planSinTacos.tacos_necesarios, 0);
+assert.equal(planSinTacos.faltante, 10);
+assert.equal(planSinTacos.piezas_por_taco.promedio, 0);
+assert.ok(planSinTacos.advertencias.includes('SIN_TACOS'));
+assert.ok(planSinTacos.advertencias.includes('FALTANTE'));
+
+// Uso de opciones del servidor: disponibles informados y truncado.
+const planTruncado = calcularPlanGrupo(
+  [{ id_linea: 'L-1', saldo_objetivo: 10, prioridad_score: 1 }],
+  [],
+  { tacos_disponibles: 200, truncado: true }
+);
+assert.equal(planTruncado.tacos_disponibles, 200);
+assert.equal(planTruncado.truncado, true);
+assert.ok(planTruncado.advertencias.includes('LIMITE_ALCANZADO'));
+
 console.log('check-plan OK');
 console.log(JSON.stringify({
   casos: casos.length,
   filtro: filtro.length,
-  rinde_empirico: empirico.asignaciones[0].rinde
+  rinde_empirico: empirico.asignaciones[0].rinde,
+  grupo_asignaciones: planGrupo.asignaciones.length,
+  grupo_exceso: planGrupo.exceso_total,
+  grupo_fifo: planFifo.asignaciones[0].id_taco
 }, null, 2));

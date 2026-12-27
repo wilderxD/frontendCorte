@@ -21,6 +21,7 @@ const CLAVES = [
   'ordenes.cola',
   'tacos.list',
   'pedidos.list',
+  'pedidos.opcionesGrupo',
   'bloques.list',
   'dashboard.get',
   'balance.get',
@@ -110,6 +111,7 @@ assert.equal(queryCache.get('ordenes.list', {}), null);
 [
   'ordenes.crear',
   'ordenes.crearLote',
+  'ordenes.crearLoteGrupo',
   'tacos.actualizar',
   'precorte.confirmar',
   'bloques.actualizar',
@@ -119,6 +121,8 @@ assert.equal(queryCache.get('ordenes.list', {}), null);
   sembrar();
   assert.equal(invalidarTrasAccion(accion), true, accion);
   assert.ok(!presentes().includes('pedidos.opciones'), accion + ' debe invalidar opciones');
+  assert.ok(!presentes().includes('pedidos.opcionesGrupo'), accion + ' debe invalidar opciones de grupo');
+  assert.ok(!presentes().includes('pedidos.list'), accion + ' debe invalidar grupos de pedidos');
 });
 
 console.log('invalidaciones OK');
