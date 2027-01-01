@@ -13,7 +13,7 @@ const root = path.resolve(__dirname, '..', '..');
 
 const { installGlobals } = require(path.join(root, 'tests', 'fake-gas.js'));
 const { loadApp } = require(path.join(root, 'tests', 'gas-loader.js'));
-const { calcularPlan, calcularPlanGrupo } = await import('../src/utils/plan.js');
+const { calcularPlan, calcularPlanGrupo, calcularPlanCliente } = await import('../src/utils/plan.js');
 
 installGlobals();
 
@@ -333,6 +333,206 @@ assert.equal(planTruncado.tacos_disponibles, 200);
 assert.equal(planTruncado.truncado, true);
 assert.ok(planTruncado.advertencias.includes('LIMITE_ALCANZADO'));
 
+// --- Plan por cliente/pedido: pool compartido entre medidas ---
+const M1 = '2|1|0.0254|14|PLANCHA';
+const M2 = '2|1|0.0508|14|PLANCHA';
+const M20 = '2|1|0.0254|20|PLANCHA';
+
+const lineasCliente = [
+  {
+    id_linea: 'L1', id_pedido: 'P1', cliente: 'CLIENTE A', medida_key: M1,
+    densidad_kg_m3: 14, largo_m: 2, ancho_m: 1, espesor_m: 0.0254, tipo_pieza: 'PLANCHA',
+    saldo_objetivo: 10, prioridad_score: 10, dias_atraso: 0, fecha_entrega: '2026-06-10'
+  },
+  {
+    id_linea: 'L2', id_pedido: 'P2', cliente: 'CLIENTE A', medida_key: M2,
+    densidad_kg_m3: 14, largo_m: 2, ancho_m: 1, espesor_m: 0.0508, tipo_pieza: 'PLANCHA',
+    saldo_objetivo: 10, prioridad_score: 5, dias_atraso: 0, fecha_entrega: '2026-06-12'
+  },
+  {
+    id_linea: 'L3', id_pedido: 'P2', cliente: 'CLIENTE A', medida_key: M1,
+    densidad_kg_m3: 14, largo_m: 2, ancho_m: 1, espesor_m: 0.0254, tipo_pieza: 'PLANCHA',
+    saldo_objetivo: 5, prioridad_score: 1, dias_atraso: 0, fecha_entrega: '2026-06-15'
+  }
+];
+const gruposCliente = [{
+  densidad_kg_m3: 14,
+  tacos: [
+    {
+      id_taco: 'T-COMPARTIDO', codigo: 'C1', id_bloque: 'B1', codigo_lote: 'LOTE-B1',
+      fecha_ingreso: '2026-06-01', secuencia: 1,
+      rinde_por_medida: {
+        [M1]: { rinde: 10, modo_sugerido: 'GEOMETRICO' },
+        [M2]: { rinde: 8, modo_sugerido: 'GEOMETRICO' }
+      }
+    },
+    {
+      id_taco: 'T-M1', codigo: 'C2', id_bloque: 'B1', codigo_lote: 'LOTE-B1',
+      fecha_ingreso: '2026-06-01', secuencia: 2,
+      rinde_por_medida: { [M1]: { rinde: 7, modo_sugerido: 'GEOMETRICO' } }
+    },
+    {
+      id_taco: 'T-M2', codigo: 'C3', id_bloque: 'B2', codigo_lote: 'LOTE-B2',
+      fecha_ingreso: '2026-06-02', secuencia: 1,
+      rinde_por_medida: { [M2]: { rinde: 4, modo_sugerido: 'GEOMETRICO' } }
+    }
+  ]
+}];
+
+const planCliente = calcularPlanCliente(lineasCliente, gruposCliente, { limite: 100 });
+assert.equal(planCliente.saldo_objetivo, 25);
+assert.equal(planCliente.cobertura_total, 19);
+assert.equal(planCliente.faltante, 6);
+assert.equal(planCliente.exceso_total, 2);
+assert.equal(planCliente.tacos_necesarios, 3);
+assert.equal(planCliente.bloques, 2);
+assert.deepEqual(planCliente.tacos_no_usados, []);
+assert.deepEqual(
+  planCliente.asignaciones.map((a) => [a.id_linea, a.id_taco, a.medida_key, a.rinde, a.cubre, a.exceso]),
+  [
+    ['L1', 'T-COMPARTIDO', M1, 10, 10, 0],
+    ['L2', 'T-M2', M2, 4, 4, 0],
+    ['L3', 'T-M1', M1, 7, 5, 2]
+  ]
+);
+assert.equal(new Set(planCliente.asignaciones.map((a) => a.id_taco)).size, 3, 'taco compartido se usa una sola vez');
+assert.ok(planCliente.advertencias.includes('FALTANTE'));
+assert.ok(planCliente.advertencias.includes('SOBREPRODUCCION_ULTIMO_TACO'));
+assert.equal(planCliente.advertencias.includes('SIN_TACOS'), false);
+
+// Agrupacion por pedido -> medida.
+const ped1 = planCliente.pedidos.find((p) => p.id_pedido === 'P1');
+const ped2 = planCliente.pedidos.find((p) => p.id_pedido === 'P2');
+assert.ok(ped1);
+assert.ok(ped2);
+assert.equal(ped1.lineas, 1);
+assert.equal(ped1.cubierto, 10);
+assert.equal(ped1.faltante, 0);
+assert.equal(ped1.medidas.length, 1);
+assert.equal(ped1.medidas[0].medida_key, M1);
+assert.equal(ped1.medidas[0].tacos_necesarios, 1);
+assert.equal(ped1.medidas[0].tacos[0].id_taco, 'T-COMPARTIDO');
+assert.equal(ped2.lineas, 2);
+assert.equal(ped2.saldo_objetivo, 15);
+assert.equal(ped2.cubierto, 9);
+assert.equal(ped2.faltante, 6);
+assert.equal(ped2.medidas.length, 2);
+const ped2M2 = ped2.medidas.find((m) => m.medida_key === M2);
+const ped2M1 = ped2.medidas.find((m) => m.medida_key === M1);
+assert.equal(ped2M2.piezas_faltantes, 10);
+assert.equal(ped2M2.faltante, 6);
+assert.equal(ped2M2.tacos_necesarios, 1);
+assert.equal(ped2M2.tacos[0].id_taco, 'T-M2');
+assert.equal(ped2M1.piezas_faltantes, 5);
+assert.equal(ped2M1.faltante, 0);
+assert.equal(ped2M1.exceso, 2);
+assert.equal(ped2M1.tacos_necesarios, 1);
+assert.equal(ped2M1.tacos[0].id_taco, 'T-M1');
+
+// Desempate FIFO entre tacos con el mismo rinde para la medida (aunque vengan desordenados).
+const planClienteFifo = calcularPlanCliente(
+  [{
+    id_linea: 'LF', id_pedido: 'PF', medida_key: M1, densidad_kg_m3: 14,
+    saldo_objetivo: 10, prioridad_score: 1
+  }],
+  [{
+    densidad_kg_m3: 14,
+    tacos: [
+      { id_taco: 'NUEVO', id_bloque: 'B2', fecha_ingreso: '2026-06-05', secuencia: 1, rinde_por_medida: { [M1]: { rinde: 10 } } },
+      { id_taco: 'VIEJO', id_bloque: 'B1', fecha_ingreso: '2026-06-01', secuencia: 1, rinde_por_medida: { [M1]: { rinde: 10 } } }
+    ]
+  }]
+);
+assert.deepEqual(planClienteFifo.asignaciones.map((a) => a.id_taco), ['VIEJO']);
+assert.equal(planClienteFifo.asignaciones[0].exceso, 0);
+
+// Multi-densidad: cada linea solo usa tacos de su densidad.
+const planClienteDens = calcularPlanCliente(
+  [
+    { id_linea: 'LD14', id_pedido: 'PD', medida_key: M1, densidad_kg_m3: 14, saldo_objetivo: 10, prioridad_score: 2 },
+    { id_linea: 'LD20', id_pedido: 'PD', medida_key: M20, densidad_kg_m3: 20, saldo_objetivo: 10, prioridad_score: 1 }
+  ],
+  [
+    {
+      densidad_kg_m3: 14,
+      tacos: [{
+        id_taco: 'T14', id_bloque: 'B1', fecha_ingreso: '2026-06-01', secuencia: 1,
+        rinde_por_medida: { [M1]: { rinde: 10 }, [M20]: { rinde: 10 } }
+      }]
+    },
+    {
+      densidad_kg_m3: 20,
+      tacos: [{
+        id_taco: 'T20', id_bloque: 'B2', fecha_ingreso: '2026-06-01', secuencia: 1,
+        rinde_por_medida: { [M20]: { rinde: 10 } }
+      }]
+    }
+  ]
+);
+assert.deepEqual(
+  planClienteDens.asignaciones.map((a) => [a.id_linea, a.id_taco]),
+  [['LD14', 'T14'], ['LD20', 'T20']]
+);
+assert.equal(planClienteDens.faltante, 0);
+assert.deepEqual(planClienteDens.tacos_no_usados, []);
+
+// Limite, faltante y SIN_TACOS.
+const planClienteLim = calcularPlanCliente(
+  [{
+    id_linea: 'LL', id_pedido: 'PL', medida_key: M1, densidad_kg_m3: 14,
+    saldo_objetivo: 100, prioridad_score: 1
+  }],
+  [{
+    densidad_kg_m3: 14,
+    tacos: [
+      { id_taco: 'A', id_bloque: 'B1', fecha_ingreso: '2026-06-01', secuencia: 1, rinde_por_medida: { [M1]: { rinde: 40 } } },
+      { id_taco: 'B', id_bloque: 'B1', fecha_ingreso: '2026-06-01', secuencia: 2, rinde_por_medida: { [M1]: { rinde: 30 } } }
+    ]
+  }],
+  { limite: 1, truncado: true, tacos_disponibles: 2 }
+);
+assert.equal(planClienteLim.tacos_necesarios, 1);
+assert.equal(planClienteLim.faltante, 60);
+assert.equal(planClienteLim.tacos_disponibles, 2);
+assert.equal(planClienteLim.truncado, true);
+assert.ok(planClienteLim.advertencias.includes('FALTANTE'));
+assert.ok(planClienteLim.advertencias.includes('LIMITE_ALCANZADO'));
+assert.deepEqual(planClienteLim.tacos_no_usados, ['B']);
+
+const planClienteSin = calcularPlanCliente(
+  [{ id_linea: 'LS', id_pedido: 'PS', medida_key: M1, densidad_kg_m3: 14, saldo_objetivo: 10, prioridad_score: 1 }],
+  []
+);
+assert.equal(planClienteSin.tacos_necesarios, 0);
+assert.equal(planClienteSin.faltante, 10);
+assert.ok(planClienteSin.advertencias.includes('SIN_TACOS'));
+assert.ok(planClienteSin.advertencias.includes('FALTANTE'));
+
+// Integracion con la respuesta real de pedidos.opcionesCliente.
+const opcCliente = gas.api({
+  action: 'pedidos.opcionesCliente',
+  token,
+  payload: { cliente: 'CLIENTE PARIDAD', limite: 100 }
+});
+assert.equal(opcCliente.ok, true, JSON.stringify(opcCliente));
+assert.equal(opcCliente.data.grupos_densidad.length, 2);
+const planIntegrado = calcularPlanCliente(opcCliente.data.lineas, opcCliente.data.grupos_densidad, {
+  limite: opcCliente.data.limite,
+  tacos_disponibles: opcCliente.data.tacos_disponibles,
+  truncado: opcCliente.data.truncado
+});
+assert.equal(planIntegrado.saldo_objetivo, 450);
+assert.equal(planIntegrado.cobertura_total, 359);
+assert.equal(planIntegrado.faltante, 91);
+assert.equal(planIntegrado.tacos_necesarios, 10);
+assert.equal(planIntegrado.bloques, 2);
+assert.equal(planIntegrado.advertencias.includes('FALTANTE'), true);
+const integradoD20 = planIntegrado.pedidos
+  .flatMap((p) => p.medidas)
+  .find((m) => m.medida_key === M20);
+assert.ok(integradoD20);
+assert.equal(integradoD20.faltante, 50);
+
 console.log('check-plan OK');
 console.log(JSON.stringify({
   casos: casos.length,
@@ -340,5 +540,8 @@ console.log(JSON.stringify({
   rinde_empirico: empirico.asignaciones[0].rinde,
   grupo_asignaciones: planGrupo.asignaciones.length,
   grupo_exceso: planGrupo.exceso_total,
-  grupo_fifo: planFifo.asignaciones[0].id_taco
+  grupo_fifo: planFifo.asignaciones[0].id_taco,
+  cliente_asignaciones: planCliente.asignaciones.length,
+  cliente_faltante: planCliente.faltante,
+  cliente_integrado_tacos: planIntegrado.tacos_necesarios
 }, null, 2));

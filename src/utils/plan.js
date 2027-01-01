@@ -326,4 +326,319 @@ export function calcularPlanGrupo(lineas, tacos, opciones = {}) {
   };
 }
 
+/**
+ * Plan de cobertura para un cliente o un pedido con una o varias medidas.
+ *
+ * Comparte un pool de tacos entre todas las lineas (un taco se asigna a lo
+ * sumo a una linea, aunque sea compatible con varias medidas). La politica es
+ * la misma del modo medida: por linea en orden de prioridad, taco suficiente
+ * de menor rinde; si no hay, el de mayor rinde; desempate FIFO.
+ *
+ * El servidor sigue siendo la autoridad: `ordenes.crearLoteGrupo` revalida al
+ * confirmar. Este resultado es solo vista previa y seleccion.
+ *
+ * @param {Array} lineas lineas del alcance con `medida_key`, `densidad_kg_m3` y `saldo_objetivo`
+ * @param {Array} gruposDensidad grupos del backend con `densidad_kg_m3` y `tacos[].rinde_por_medida`
+ * @param {Object} [opciones]
+ * @returns {Object}
+ */
+export function calcularPlanCliente(lineas, gruposDensidad, opciones = {}) {
+  const limite = Math.max(1, Math.min(Number(opciones.limite) || 100, 200));
+  const listaLineas = Array.isArray(lineas) ? lineas : [];
+  const grupos = Array.isArray(gruposDensidad) ? gruposDensidad : [];
+
+  const pools = new Map();
+  grupos.forEach((g) => {
+    if (!g) return;
+    const dk = String(Math.round(num(g.densidad_kg_m3)));
+    if (!pools.has(dk)) pools.set(dk, []);
+    const destino = pools.get(dk);
+    const tacos = Array.isArray(g.tacos) ? g.tacos : [];
+    tacos.forEach((t) => {
+      if (!t || typeof t !== 'object') return;
+      destino.push({
+        raw: { ...t },
+        rindes: t.rinde_por_medida && typeof t.rinde_por_medida === 'object'
+          ? { ...t.rinde_por_medida }
+          : {},
+        usado: false
+      });
+    });
+  });
+  pools.forEach((arr) => {
+    arr.sort((a, b) => compararFifo(a.raw, b.raw));
+  });
+
+  const estados = ordenarLineasGrupo(listaLineas).map((linea) => ({
+    ...linea,
+    medida_key: texto(linea.medida_key),
+    saldo_objetivo: Math.max(0, redondear(linea.saldo_objetivo)),
+    cubierto: 0,
+    faltante: 0,
+    exceso: 0,
+    tacos: 0
+  }));
+
+  const asignaciones = [];
+  const rindes = [];
+  const modos = {};
+  const bloques = new Set();
+  let limitAlcanzado = false;
+  let huboCompatible = false;
+
+  const r6 = (v) => redondear(v);
+
+  for (const estado of estados) {
+    let restante = estado.saldo_objetivo;
+    const dk = String(Math.round(num(estado.densidad_kg_m3)));
+    const pool = pools.get(dk) || [];
+    const medidaKey = estado.medida_key;
+
+    while (restante > EPS) {
+      if (asignaciones.length >= limite) {
+        limitAlcanzado = true;
+        break;
+      }
+
+      let elegido = null;
+      let rinde = 0;
+      let detalle = null;
+      let hayMenores = false;
+      let mejorMenor = null;
+      let rindeMenor = 0;
+      let detalleMenor = null;
+
+      for (const wrapper of pool) {
+        if (wrapper.usado) continue;
+        const info = wrapper.rindes[medidaKey];
+        const r = redondear(info && info.rinde);
+        if (r <= 0) continue;
+        huboCompatible = true;
+        if (r >= restante - EPS) {
+          if (!elegido || r < rinde - EPS) {
+            elegido = wrapper;
+            rinde = r;
+            detalle = info;
+          }
+        } else {
+          hayMenores = true;
+          if (!mejorMenor || r > rindeMenor + EPS) {
+            mejorMenor = wrapper;
+            rindeMenor = r;
+            detalleMenor = info;
+          }
+        }
+      }
+
+      if (!elegido && hayMenores) {
+        elegido = mejorMenor;
+        rinde = rindeMenor;
+        detalle = detalleMenor;
+      }
+      if (!elegido) break;
+
+      elegido.usado = true;
+      const raw = elegido.raw;
+      const cubre = redondear(Math.min(rinde, restante));
+      const exceso = redondear(rinde - cubre);
+      restante = redondear(Math.max(0, restante - cubre));
+
+      estado.cubierto = r6(estado.cubierto + cubre);
+      estado.exceso = r6(estado.exceso + exceso);
+      estado.tacos += 1;
+
+      const modo = texto(detalle && detalle.modo_sugerido ? detalle.modo_sugerido : 'GEOMETRICO');
+      rindes.push(rinde);
+      modos[modo] = true;
+      bloques.add(texto(raw.id_bloque));
+
+      asignaciones.push({
+        ...raw,
+        medida_key: medidaKey,
+        rinde,
+        rinde_detalle: detalle ? { ...detalle } : null,
+        cubre,
+        exceso,
+        acumulado: estado.cubierto,
+        id_linea: estado.id_linea,
+        id_pedido: estado.id_pedido,
+        cliente: estado.cliente,
+        prioridad_score: estado.prioridad_score,
+        fecha_entrega: estado.fecha_entrega,
+        dias_atraso: estado.dias_atraso,
+        rendimiento_modo: modo
+      });
+    }
+
+    estado.faltante = redondear(restante);
+  }
+
+  const saldoTotal = r6(estados.reduce((acc, e) => acc + e.saldo_objetivo, 0));
+  const coberturaTotal = r6(estados.reduce((acc, e) => acc + e.cubierto, 0));
+  const excesoTotal = r6(estados.reduce((acc, e) => acc + e.exceso, 0));
+  const faltante = r6(estados.reduce((acc, e) => acc + e.faltante, 0));
+  const minimo = rindes.length ? Math.min(...rindes) : 0;
+  const maximo = rindes.length ? Math.max(...rindes) : 0;
+  const promedio = rindes.length
+    ? Math.round((rindes.reduce((acc, n) => acc + n, 0) / rindes.length) * 100) / 100
+    : 0;
+
+  const advertencias = [];
+  if (saldoTotal > EPS && !huboCompatible) advertencias.push('SIN_TACOS');
+  if (faltante > EPS) advertencias.push('FALTANTE');
+  if ((limitAlcanzado || opciones.truncado) && faltante > EPS) {
+    advertencias.push('LIMITE_ALCANZADO');
+  }
+  const ultima = asignaciones.length ? asignaciones[asignaciones.length - 1] : null;
+  if (ultima && ultima.exceso > 0) advertencias.push('SOBREPRODUCCION_ULTIMO_TACO');
+
+  // Agrupacion por pedido -> medida para el panel de requerimiento.
+  const pedidosMap = new Map();
+  estados.forEach((e) => {
+    const pk = texto(e.id_pedido) || 'SIN_PEDIDO';
+    let p = pedidosMap.get(pk);
+    if (!p) {
+      p = {
+        id_pedido: pk,
+        cliente: texto(e.cliente),
+        lineas: 0,
+        saldo_objetivo: 0,
+        cubierto: 0,
+        faltante: 0,
+        exceso: 0,
+        tacos: 0,
+        _medidas: new Map()
+      };
+      pedidosMap.set(pk, p);
+    }
+    p.lineas += 1;
+    p.saldo_objetivo += e.saldo_objetivo;
+    p.cubierto += e.cubierto;
+    p.faltante += e.faltante;
+    p.exceso += e.exceso;
+    p.tacos += e.tacos;
+
+    const mk = e.medida_key;
+    let m = p._medidas.get(mk);
+    if (!m) {
+      m = {
+        medida_key: mk,
+        largo_m: e.largo_m,
+        ancho_m: e.ancho_m,
+        espesor_m: e.espesor_m,
+        densidad_kg_m3: e.densidad_kg_m3,
+        tipo_pieza: texto(e.tipo_pieza),
+        piezas_faltantes: 0,
+        cubierto: 0,
+        faltante: 0,
+        exceso: 0,
+        tacos_necesarios: 0,
+        _tacos: []
+      };
+      p._medidas.set(mk, m);
+    }
+    m.piezas_faltantes += e.saldo_objetivo;
+    m.cubierto += e.cubierto;
+    m.faltante += e.faltante;
+    m.exceso += e.exceso;
+    m.tacos_necesarios += e.tacos;
+  });
+
+  asignaciones.forEach((a) => {
+    const pk = texto(a.id_pedido) || 'SIN_PEDIDO';
+    const p = pedidosMap.get(pk);
+    if (!p) return;
+    const m = p._medidas.get(texto(a.medida_key));
+    if (!m) return;
+    m._tacos.push({
+      id_taco: a.id_taco,
+      codigo: a.codigo,
+      id_bloque: a.id_bloque,
+      codigo_lote: a.codigo_lote,
+      fecha_ingreso: a.fecha_ingreso,
+      secuencia: a.secuencia,
+      rinde: a.rinde,
+      cubre: a.cubre,
+      exceso: a.exceso
+    });
+  });
+
+  const pedidos = Array.from(pedidosMap.values()).map((p) => ({
+    id_pedido: p.id_pedido,
+    cliente: p.cliente,
+    lineas: p.lineas,
+    saldo_objetivo: r6(p.saldo_objetivo),
+    cubierto: r6(p.cubierto),
+    faltante: r6(p.faltante),
+    exceso: r6(p.exceso),
+    tacos: p.tacos,
+    medidas: Array.from(p._medidas.values()).map((m) => ({
+      medida_key: m.medida_key,
+      largo_m: m.largo_m,
+      ancho_m: m.ancho_m,
+      espesor_m: m.espesor_m,
+      densidad_kg_m3: m.densidad_kg_m3,
+      tipo_pieza: m.tipo_pieza,
+      piezas_faltantes: r6(m.piezas_faltantes),
+      cubierto: r6(m.cubierto),
+      faltante: r6(m.faltante),
+      exceso: r6(m.exceso),
+      tacos_necesarios: m.tacos_necesarios,
+      tacos: m._tacos
+    }))
+  }));
+
+  const tacosNoUsados = [];
+  pools.forEach((arr) => {
+    arr.forEach((w) => {
+      if (!w.usado) tacosNoUsados.push(w.raw.id_taco);
+    });
+  });
+  const totalPool = tacosNoUsados.length + asignaciones.length;
+
+  return {
+    saldo_objetivo: saldoTotal,
+    cobertura_total: coberturaTotal,
+    exceso_total: excesoTotal,
+    faltante,
+    tacos_necesarios: asignaciones.length,
+    tacos_disponibles: Number.isFinite(Number(opciones.tacos_disponibles))
+      ? Number(opciones.tacos_disponibles)
+      : totalPool,
+    bloques: bloques.size,
+    piezas_por_taco: {
+      minimo,
+      maximo,
+      promedio
+    },
+    rendimiento_modo: modoPredominante(modos),
+    asignaciones,
+    lineas: estados.map((e) => ({
+      id_linea: e.id_linea,
+      id_pedido: e.id_pedido,
+      cliente: e.cliente,
+      nombre: e.nombre,
+      medida_key: e.medida_key,
+      largo_m: e.largo_m,
+      ancho_m: e.ancho_m,
+      espesor_m: e.espesor_m,
+      densidad_kg_m3: e.densidad_kg_m3,
+      tipo_pieza: e.tipo_pieza,
+      prioridad_score: e.prioridad_score,
+      fecha_entrega: e.fecha_entrega,
+      dias_atraso: e.dias_atraso,
+      saldo_objetivo: e.saldo_objetivo,
+      cubierto: e.cubierto,
+      faltante: e.faltante,
+      exceso: e.exceso,
+      tacos: e.tacos
+    })),
+    pedidos,
+    tacos_no_usados: tacosNoUsados,
+    advertencias,
+    truncado: Boolean(opciones.truncado),
+    limite_tacos: limite
+  };
+}
+
 export default calcularPlan;

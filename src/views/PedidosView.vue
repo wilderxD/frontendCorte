@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   ArrowRight,
+  ChevronRight,
   FileSpreadsheet,
   History,
   List,
@@ -29,6 +30,7 @@ import HistorialPedidoModal from '../components/pedidos/HistorialPedidoModal.vue
 import GrupoPedidos from '../components/pedidos/GrupoPedidos.vue';
 import PlanProduccionModal from '../components/ui/PlanProduccionModal.vue';
 import PlanMedidaModal from '../components/pedidos/PlanMedidaModal.vue';
+import PlanClienteModal from '../components/pedidos/PlanClienteModal.vue';
 import { api } from '../api/actions';
 import { mensajeDeError } from '../api/errors';
 import { useAuthStore } from '../stores/auth';
@@ -74,6 +76,7 @@ function leerEstados() {
 const asignar = reactive({ open: false, idLinea: '', densidad: 0 });
 const planModal = reactive({ open: false, idLinea: '' });
 const planMedida = reactive({ open: false, grupo: null });
+const planCliente = reactive({ open: false, objetivo: null });
 const recarga = ref(0);
 const syncOpen = ref(false);
 const historial = reactive({ open: false, idLinea: '', pedido: null });
@@ -86,6 +89,7 @@ const filtros = reactive({
   estadosErp: leerEstados(),
   vista: 'lista',
   grupo: '',
+  pedido: '',
   limit: 30,
   offset: 0
 });
@@ -127,13 +131,34 @@ const payloadBase = computed(() => (
 
 const gruposCliente = computed(() => resumen.value.por_cliente || []);
 const gruposMedida = computed(() => resumen.value.por_medida || []);
+const gruposPedido = computed(() => resumen.value.por_pedido || []);
 
 function claveCliente(grupo) {
   return grupo.cliente || '__SIN_CLIENTE__';
 }
 
+function pedidosDeCliente(grupo) {
+  const clave = String(grupo?.cliente || '');
+  return gruposPedido.value.filter((p) => String(p.cliente || '') === clave);
+}
+
 function toggleGrupo(key) {
-  filtros.grupo = filtros.grupo === key ? '' : key;
+  const abrir = filtros.grupo !== key;
+  filtros.grupo = abrir ? key : '';
+  if (!abrir) filtros.pedido = '';
+}
+
+function togglePedido(id) {
+  const clave = String(id || '');
+  filtros.pedido = filtros.pedido === clave ? '' : clave;
+}
+
+function verPedido(p) {
+  filtros.vista = 'cliente';
+  filtros.grupo = claveCliente({ cliente: p.cliente || '' });
+  filtros.pedido = String(p.id_pedido || 'SIN_PEDIDO');
+  filtros.offset = 0;
+  cargar();
 }
 
 function cambiarVista(vista) {
@@ -141,6 +166,7 @@ function cambiarVista(vista) {
   filtros.vista = vista;
   filtros.offset = 0;
   filtros.grupo = '';
+  filtros.pedido = '';
   cargar();
 }
 
@@ -196,6 +222,7 @@ useFiltrosUrl(
     solo_pendientes: 'bool',
     vista: 'string',
     grupo: 'string',
+    pedido: 'string',
     offset: 'number'
   },
   {
@@ -206,6 +233,7 @@ useFiltrosUrl(
       solo_pendientes: true,
       vista: 'lista',
       grupo: '',
+      pedido: '',
       offset: 0
     },
     alCambiar: () => cargar()
@@ -213,6 +241,22 @@ useFiltrosUrl(
 );
 
 if (!VISTAS.some((v) => v.id === filtros.vista)) filtros.vista = 'lista';
+
+watch(
+  () => [resumen.value.por_pedido, filtros.vista, filtros.grupo, filtros.pedido],
+  () => {
+    if (filtros.vista !== 'cliente' || !filtros.grupo) {
+      if (filtros.pedido) filtros.pedido = '';
+      return;
+    }
+    if (!filtros.pedido) return;
+    const pedidos = pedidosDeCliente({ cliente: filtros.grupo === '__SIN_CLIENTE__' ? '' : filtros.grupo });
+    if (!Array.isArray(resumen.value.por_pedido) || !pedidos.length) return;
+    if (!pedidos.some((p) => String(p.id_pedido) === String(filtros.pedido))) {
+      filtros.pedido = '';
+    }
+  }
+);
 
 onMounted(async () => {
   await catalogo.load().catch(() => {});
@@ -223,6 +267,7 @@ function buscar() {
   timer = setTimeout(() => {
     filtros.offset = 0;
     filtros.grupo = '';
+    filtros.pedido = '';
     cargar();
   }, 320);
 }
@@ -231,6 +276,7 @@ function setDensidad(d) {
   filtros.densidad_kg_m3 = String(filtros.densidad_kg_m3) === String(d) ? '' : d;
   filtros.offset = 0;
   filtros.grupo = '';
+  filtros.pedido = '';
   cargar();
 }
 
@@ -244,6 +290,7 @@ function alCambiarEstados(estados) {
   localStorage.setItem(ESTADOS_ERP_KEY, JSON.stringify(estados));
   filtros.offset = 0;
   filtros.grupo = '';
+  filtros.pedido = '';
   cargar();
 }
 
@@ -284,6 +331,40 @@ function alCrearGrupo(data) {
   }
   planMedida.open = false;
   planMedida.grupo = null;
+  cargar();
+  recarga.value += 1;
+}
+
+function abrirPlanCliente(grupo) {
+  planCliente.objetivo = {
+    tipo: 'cliente',
+    cliente: grupo.cliente || '__SIN_CLIENTE__',
+    id_pedido: '',
+    etiqueta: grupo.etiqueta || 'Sin cliente'
+  };
+  planCliente.open = true;
+}
+
+function abrirPlanPedido(evt) {
+  const p = evt?.pedido || {};
+  const cliente = evt?.cliente || '';
+  planCliente.objetivo = {
+    tipo: 'pedido',
+    cliente: cliente || '__SIN_CLIENTE__',
+    id_pedido: p.id_pedido && p.id_pedido !== 'SIN_PEDIDO' ? String(p.id_pedido) : '',
+    etiqueta: p.etiqueta || p.id_pedido || 'Sin pedido'
+  };
+  planCliente.open = true;
+}
+
+function alCrearCliente(data) {
+  if (data && data.precorte) {
+    cargar();
+    recarga.value += 1;
+    return;
+  }
+  planCliente.open = false;
+  planCliente.objetivo = null;
   cargar();
   recarga.value += 1;
 }
@@ -436,6 +517,14 @@ async function alCrear() {
                   Entrega: {{ fecha(p.fecha_entrega) }}
                   <span v-if="p.dias_atraso > 0" class="font-semibold text-bad">· +{{ p.dias_atraso }} d</span>
                 </p>
+                <button
+                  type="button"
+                  class="mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-semibold text-navy hover:underline"
+                  title="Ver pedido y tacos requeridos"
+                  @click="verPedido(p)"
+                >
+                  Ver pedido <ChevronRight class="h-3 w-3" />
+                </button>
               </td>
               <td class="td max-w-[260px]">
                 <p class="truncate text-xs text-ink-soft">{{ p.nombre }}</p>
@@ -486,10 +575,15 @@ async function alCrear() {
           :abierto="filtros.grupo === claveCliente(g)"
           :payload-base="payloadBase"
           :recarga="recarga"
+          :pedidos="pedidosDeCliente(g)"
+          :pedido-abierto="filtros.pedido"
           @toggle="toggleGrupo(claveCliente(g))"
+          @toggle-pedido="togglePedido"
           @historial="abrirHistorial"
           @planificar="abrirPlan"
           @asignar="abrirAsignacion"
+          @planificar-cliente="abrirPlanCliente"
+          @planificar-pedido="abrirPlanPedido"
         />
       </div>
       <div v-else class="divide-y divide-line">
@@ -539,6 +633,13 @@ async function alCrear() {
       :grupo="planMedida.grupo"
       @close="planMedida.open = false"
       @created="alCrearGrupo"
+    />
+
+    <PlanClienteModal
+      :open="planCliente.open"
+      :objetivo="planCliente.objetivo"
+      @close="planCliente.open = false"
+      @created="alCrearCliente"
     />
 
     <SincronizarSheetModal

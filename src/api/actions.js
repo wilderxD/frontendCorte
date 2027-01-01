@@ -66,6 +66,7 @@ export const api = {
         : {})
     }),
     opcionesGrupo: (payload) => call('pedidos.opcionesGrupo', payload),
+    opcionesCliente: (payload) => call('pedidos.opcionesCliente', payload),
     importar: (payload) => call('pedidos.importar', payload),
     sincronizar: (payload = {}) => call('pedidos.sincronizar', payload)
   },

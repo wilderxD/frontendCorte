@@ -1,38 +1,35 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
-import {
-  ArrowRight,
-  ChevronDown,
-  ChevronRight,
-  History,
-  Users,
-  Wand2
-} from 'lucide-vue-next';
+import { ChevronDown, ChevronRight, Users, Wand2 } from 'lucide-vue-next';
 import DensidadChip from '../ui/DensidadChip.vue';
-import EstadoBadge from '../ui/EstadoBadge.vue';
-import EstadoErpBadge from '../ui/EstadoErpBadge.vue';
-import PaginationBar from '../ui/PaginationBar.vue';
-import EmptyState from '../ui/EmptyState.vue';
 import AppSpinner from '../ui/AppSpinner.vue';
+import EmptyState from '../ui/EmptyState.vue';
+import LineasPedidoTabla from './LineasPedidoTabla.vue';
+import PedidoGrupo from './PedidoGrupo.vue';
 import { api } from '../../api/actions';
 import { mensajeDeError } from '../../api/errors';
 import { useQuery } from '../../composables/useQuery';
 import { useAuthStore } from '../../stores/auth';
-import { fecha, medidaPieza, m3Num, numeroPedido, unidades } from '../../utils/format';
+import { medidaPieza, m3Num, unidades } from '../../utils/format';
 
 const props = defineProps({
   grupo: { type: Object, required: true },
   tipo: { type: String, default: 'medida' },
   abierto: Boolean,
   payloadBase: { type: Object, default: null },
-  recarga: { type: Number, default: 0 }
+  recarga: { type: Number, default: 0 },
+  pedidos: { type: Array, default: () => [] },
+  pedidoAbierto: { type: String, default: '' }
 });
 const emit = defineEmits([
   'toggle',
   'historial',
   'planificar',
   'asignar',
-  'planificar-medida'
+  'planificar-medida',
+  'planificar-cliente',
+  'toggle-pedido',
+  'planificar-pedido'
 ]);
 
 const auth = useAuthStore();
@@ -40,6 +37,9 @@ const LIMIT = 100;
 const offset = ref(0);
 
 const esMedida = computed(() => props.tipo === 'medida');
+const usaPedidos = computed(() => (
+  !esMedida.value && Array.isArray(props.pedidos) && props.pedidos.length > 0
+));
 
 const etiqueta = computed(() => {
   if (esMedida.value) {
@@ -75,6 +75,12 @@ const puedePlanificarMedida = computed(() => (
   Number(props.grupo.saldo_pendiente || 0) > 0
 ));
 
+const puedePlanificarCliente = computed(() => (
+  !esMedida.value &&
+  auth.can('ordenes.crear') &&
+  Number(props.grupo.saldo_pendiente || 0) > 0
+));
+
 const panelId = computed(() => {
   const raw = esMedida.value
     ? props.grupo.key
@@ -99,13 +105,13 @@ const consulta = useQuery({
   key: () => ['pedidos.list', payloadLineas.value || { grupo: 'inactivo', tipo: props.tipo }],
   fetcher: async () => api.pedidos.list(payloadLineas.value),
   maxAge: 120000,
-  enabled: () => props.abierto && Boolean(payloadLineas.value)
+  enabled: () => props.abierto && Boolean(payloadLineas.value) && !usaPedidos.value
 });
 
 const items = computed(() => consulta.data.value?.items || []);
 const total = computed(() => Number(consulta.data.value?.total || 0));
 const cargando = computed(() => (
-  props.abierto && (
+  props.abierto && !usaPedidos.value && (
     consulta.loading.value ||
     (!consulta.data.value && !consulta.error.value && Boolean(payloadLineas.value))
   )
@@ -120,7 +126,7 @@ watch(
   (abierto) => {
     if (!abierto) return;
     offset.value = 0;
-    if (payloadLineas.value) consulta.cargar();
+    if (!usaPedidos.value && payloadLineas.value) consulta.cargar();
   },
   { immediate: true }
 );
@@ -129,7 +135,7 @@ watch(
   () => props.recarga,
   () => {
     if (!props.abierto) return;
-    consulta.refrescar();
+    if (!usaPedidos.value) consulta.refrescar();
   }
 );
 
@@ -149,6 +155,11 @@ function reintentar() {
 function planificarMedida() {
   if (!puedePlanificarMedida.value) return;
   emit('planificar-medida', props.grupo);
+}
+
+function planificarCliente() {
+  if (!puedePlanificarCliente.value) return;
+  emit('planificar-cliente', props.grupo);
 }
 </script>
 
@@ -221,13 +232,22 @@ function planificarMedida() {
         </div>
       </button>
 
-      <div v-if="puedePlanificarMedida" class="ml-auto shrink-0">
+      <div v-if="puedePlanificarMedida || puedePlanificarCliente" class="ml-auto shrink-0">
         <button
+          v-if="puedePlanificarMedida"
           type="button"
           class="btn btn-primary btn-sm"
           @click="planificarMedida"
         >
           <Wand2 class="h-3.5 w-3.5" /> Planificar medida
+        </button>
+        <button
+          v-if="puedePlanificarCliente"
+          type="button"
+          class="btn btn-primary btn-sm"
+          @click="planificarCliente"
+        >
+          <Wand2 class="h-3.5 w-3.5" /> Planificar cliente
         </button>
       </div>
     </div>
@@ -237,103 +257,46 @@ function planificarMedida() {
       :id="panelId"
       class="border-t border-line bg-canvas/30"
     >
-      <div v-if="refrescando" class="px-3 pt-2 text-[10px] text-muted">Actualizando…</div>
-      <AppSpinner v-if="cargando" :loading="true" />
-      <AppSpinner
-        v-else-if="errorMsg && !items.length"
-        :error="errorMsg"
-        @retry="reintentar"
-      />
-      <EmptyState
-        v-else-if="!items.length"
-        title="Sin líneas"
-        message="No hay líneas activas para este grupo con los filtros actuales."
-      />
+      <div v-if="usaPedidos" class="divide-y divide-line">
+        <PedidoGrupo
+          v-for="p in pedidos"
+          :key="(p.id_pedido || 'SIN_PEDIDO') + '|' + (p.cliente || '')"
+          :grupo="p"
+          :cliente="grupo.cliente || ''"
+          :abierto="pedidoAbierto === p.id_pedido"
+          :payload-base="payloadBase"
+          :recarga="recarga"
+          @toggle="emit('toggle-pedido', p.id_pedido)"
+          @historial="emit('historial', $event)"
+          @planificar="emit('planificar', $event)"
+          @asignar="emit('asignar', $event)"
+          @planificar-pedido="emit('planificar-pedido', { pedido: $event, cliente: grupo.cliente || '' })"
+        />
+      </div>
+
       <template v-else>
-        <div class="table-wrap">
-          <table class="w-full border-collapse">
-            <thead class="bg-canvas/60">
-              <tr>
-                <th class="th">Pedido / cliente</th>
-                <th class="th">Producto</th>
-                <th class="th">Medida</th>
-                <th class="th text-right">Requerida</th>
-                <th class="th text-right">Producida</th>
-                <th class="th text-right">Saldo</th>
-                <th class="th">Estado ERP</th>
-                <th class="th">Producción</th>
-                <th class="th"></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="p in items" :key="p.id_linea" class="row-hover">
-                <td class="td">
-                  <p class="font-mono text-xs font-semibold text-ink" :title="p.id_pedido">
-                    {{ numeroPedido(p) }}
-                  </p>
-                  <p class="truncate text-[11px] text-ink-soft">{{ p.cliente || 'Sin cliente' }}</p>
-                  <p class="text-[10px] text-muted">
-                    Entrega: {{ fecha(p.fecha_entrega) }}
-                    <span v-if="p.dias_atraso > 0" class="font-semibold text-bad">
-                      · +{{ p.dias_atraso }} d
-                    </span>
-                  </p>
-                </td>
-                <td class="td max-w-[240px]">
-                  <p class="truncate text-xs text-ink-soft">{{ p.nombre }}</p>
-                  <p class="font-mono text-[10px] text-muted">{{ p.codigo }} · {{ p.tipo_pieza }}</p>
-                </td>
-                <td class="td num text-[11px] text-ink-soft">
-                  {{ medidaPieza(p.largo_m, p.ancho_m, p.espesor_m) }}
-                </td>
-                <td class="td text-right num text-xs">{{ unidades(p.cantidad_requerida) }}</td>
-                <td class="td text-right num text-xs text-emerald-700">{{ unidades(p.cantidad_producida) }}</td>
-                <td
-                  class="td text-right num text-xs font-semibold"
-                  :class="p.saldo_pendiente > 0 ? 'text-amber-700' : 'text-muted'"
-                >
-                  {{ unidades(p.saldo_pendiente) }}
-                </td>
-                <td class="td"><EstadoErpBadge :estado="p.pedido_estado" size="xs" /></td>
-                <td class="td"><EstadoBadge :estado="p.estado_proceso" size="xs" /></td>
-                <td class="td">
-                  <div class="flex justify-end gap-1">
-                    <button
-                      type="button"
-                      class="btn btn-secondary btn-sm"
-                      title="Fechas de corte"
-                      @click="emit('historial', p)"
-                    >
-                      <History class="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      v-if="auth.can('ordenes.crear') && p.saldo_pendiente > 0"
-                      type="button"
-                      class="btn btn-primary btn-sm"
-                      @click="emit('planificar', p)"
-                    >
-                      <Wand2 class="h-3.5 w-3.5" /> Planificar
-                    </button>
-                    <button
-                      v-if="auth.can('ordenes.crear') && p.saldo_pendiente > 0"
-                      type="button"
-                      class="btn btn-secondary btn-sm"
-                      @click="emit('asignar', p)"
-                    >
-                      Asignar <ArrowRight class="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <PaginationBar
-          v-if="total > LIMIT"
+        <div v-if="refrescando" class="px-3 pt-2 text-[10px] text-muted">Actualizando…</div>
+        <AppSpinner v-if="cargando" :loading="true" />
+        <AppSpinner
+          v-else-if="errorMsg && !items.length"
+          :error="errorMsg"
+          @retry="reintentar"
+        />
+        <EmptyState
+          v-else-if="!items.length"
+          title="Sin líneas"
+          message="No hay líneas activas para este grupo con los filtros actuales."
+        />
+        <LineasPedidoTabla
+          v-else
+          :items="items"
           :total="total"
           :limit="LIMIT"
           :offset="offset"
-          @update:offset="cambiarOffset"
+          @historial="emit('historial', $event)"
+          @planificar="emit('planificar', $event)"
+          @asignar="emit('asignar', $event)"
+          @paginar="cambiarOffset"
         />
       </template>
     </div>

@@ -759,7 +759,16 @@ try {
     timeout: 15000
   });
 
-  // Cambiar a Por cliente y expandir el cliente de la linea sembrada.
+  // Cambiar a Por cliente, expandir el cliente y luego el pedido con su requerimiento.
+  let llamadasProhibidasCliente = 0;
+  const contarCliente = (req) => {
+    if (req.method() !== 'POST') return;
+    const body = req.postData() || '';
+    if (body.includes('"pedidos.plan"') || body.includes('"ordenes.proyectar"')) {
+      llamadasProhibidasCliente += 1;
+    }
+  };
+  page.on('request', contarCliente);
   await page.click('button[role="tab"]:has-text("Por cliente")');
   await page.waitForFunction(() => location.search.includes('vista=cliente'), null, { timeout: 5000 });
   await page.waitForSelector('section.card > div.divide-y > div button[aria-expanded]', { timeout: 15000 });
@@ -769,11 +778,33 @@ try {
     .first();
   await grupoClienteE2E.locator('button[aria-expanded]').first().click();
   await page.waitForFunction(() => location.search.includes('grupo='), null, { timeout: 5000 });
-  await grupoClienteE2E
-    .locator('[id^="grupo-cliente-"] tbody tr', { hasText: '7-9801' })
+  const pedidoE2E = grupoClienteE2E.locator('[data-pedido="2026-7-9801"]').first();
+  await pedidoE2E.waitFor({ state: 'visible', timeout: 15000 });
+  await pedidoE2E.locator('button[aria-expanded]').first().click();
+  await page.waitForFunction(() => location.search.includes('pedido=2026-7-9801'), null, { timeout: 5000 });
+  await pedidoE2E.getByText('Tacos requeridos', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+  await pedidoE2E.locator('[id^="pedido-"] tbody tr').first().waitFor({ state: 'visible', timeout: 15000 });
+  await page.screenshot({ path: path.join(__dirname, '..', 'e2e-pedido-requerimiento.png'), fullPage: false });
+
+  // Recargar conserva cliente y pedido abiertos.
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('text=CLIENTE MEDIDA E2E', { timeout: 15000 });
+  const pedidoRecargado = page
+    .locator('section.card > div.divide-y > div')
+    .filter({ hasText: 'CLIENTE MEDIDA E2E' })
     .first()
-    .waitFor({ state: 'visible', timeout: 15000 });
-  step('pedidos agrupados: por medida y por cliente con acordeon y URL');
+    .locator('[data-pedido="2026-7-9801"]')
+    .first();
+  await pedidoRecargado.waitFor({ state: 'visible', timeout: 15000 });
+  assert.equal(
+    await pedidoRecargado.locator('button[aria-expanded]').first().getAttribute('aria-expanded'),
+    'true',
+    'el pedido debe seguir abierto tras recargar'
+  );
+  await pedidoRecargado.getByText('Tacos requeridos', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+  page.off('request', contarCliente);
+  assert.equal(llamadasProhibidasCliente, 0, 'el requerimiento no debe llamar pedidos.plan ni ordenes.proyectar');
+  step('pedidos agrupados: por medida, por cliente con pedidos y tacos requeridos');
 
   // 7b4. Planificar medida: tacos disponibles, bloque en almacen y precorte BORRADOR.
   await page.goto(urlMedidaE2E, { waitUntil: 'networkidle' });
@@ -826,6 +857,69 @@ try {
   await page.waitForURL('**/precorte/**', { timeout: 15000 });
   step('planificar medida: tacos, bloque sugerido y precorte en BORRADOR');
 
+  // 7b5. Planificar cliente y pedido (C5): modal unico, requerimiento y llamadas permitidas.
+  let llamadasOpcionesCliente = 0;
+  let llamadasProhibidasClienteModal = 0;
+  const contarClienteModal = (req) => {
+    if (req.method() !== 'POST') return;
+    const body = req.postData() || '';
+    if (body.includes('"pedidos.opcionesCliente"')) llamadasOpcionesCliente += 1;
+    if (body.includes('"pedidos.plan"') || body.includes('"ordenes.proyectar"')) {
+      llamadasProhibidasClienteModal += 1;
+    }
+  };
+  page.on('request', contarClienteModal);
+  await page.goto(
+    `${base}/pedidos?vista=cliente&grupo=${encodeURIComponent('CLIENTE MEDIDA E2E')}`,
+    { waitUntil: 'networkidle' }
+  );
+  await page.waitForSelector('button[role="tab"][aria-selected="true"]:has-text("Por cliente")', { timeout: 15000 });
+  const clienteModalE2E = page
+    .locator('section.card > div.divide-y > div')
+    .filter({ hasText: 'CLIENTE MEDIDA E2E' })
+    .first();
+  const btnPlanCliente = clienteModalE2E.locator('button:has-text("Planificar cliente")');
+  await btnPlanCliente.waitFor({ state: 'visible', timeout: 15000 });
+  await btnPlanCliente.click();
+  const modalCliente = page.locator('.fixed.inset-0.z-50').last();
+  await modalCliente.getByText('Planificar cliente · CLIENTE MEDIDA E2E', { exact: false }).first().waitFor({
+    state: 'visible',
+    timeout: 15000
+  });
+  await modalCliente.getByText('Saldo objetivo', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+  await modalCliente.getByText('Tacos requeridos', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+  await modalCliente.getByText('Tacos disponibles (pool compartido entre medidas)', { exact: true }).waitFor({
+    state: 'visible',
+    timeout: 15000
+  });
+  await modalCliente.getByText('Requerimiento en vivo', { exact: false }).first().waitFor({
+    state: 'visible',
+    timeout: 15000
+  });
+  await page.screenshot({ path: path.join(__dirname, '..', 'e2e-plan-cliente.png'), fullPage: false });
+  await modalCliente.getByRole('button', { name: 'Cancelar' }).click();
+  await modalCliente.waitFor({ state: 'hidden', timeout: 10000 });
+
+  // Planificar pedido: mismo modal con alcance pedido.
+  const pedidoModalE2E = clienteModalE2E.locator('[data-pedido="2026-7-9801"]').first();
+  await pedidoModalE2E.locator('button[aria-expanded]').first().click();
+  await pedidoModalE2E.getByText('Tacos requeridos', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+  const btnPlanPedido = pedidoModalE2E.locator('button:has-text("Planificar pedido")');
+  await btnPlanPedido.waitFor({ state: 'visible', timeout: 15000 });
+  await btnPlanPedido.click();
+  const modalPedido = page.locator('.fixed.inset-0.z-50').last();
+  await modalPedido.getByText('Planificar pedido · #2026-7-9801', { exact: false }).first().waitFor({
+    state: 'visible',
+    timeout: 15000
+  });
+  await modalPedido.getByText('Saldo objetivo', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+  await modalPedido.getByRole('button', { name: 'Cancelar' }).click();
+  await modalPedido.waitFor({ state: 'hidden', timeout: 10000 });
+  page.off('request', contarClienteModal);
+  assert.ok(llamadasOpcionesCliente >= 2, 'los modales deben consultar pedidos.opcionesCliente');
+  assert.equal(llamadasProhibidasClienteModal, 0, 'planificar cliente/pedido no debe llamar pedidos.plan ni ordenes.proyectar');
+  step('planificar cliente y pedido: modal unico con requerimiento en vivo');
+
   // 7c. RBAC de operario en un contexto limpio
   seed('admin.usuarios.create', {
     id_usuario: 'ope2e',
@@ -874,7 +968,7 @@ try {
 
   assert.equal(problemas.length, 0, `Errores de consola:\n${problemas.join('\n')}`);
   console.log('\nE2E OK');
-  console.log(JSON.stringify({ pantallas: 16, capturas: 16 }, null, 2));
+  console.log(JSON.stringify({ pantallas: 18, capturas: 18 }, null, 2));
 } catch (e) {
   console.error('\nE2E FALLO');
   console.error(e);
